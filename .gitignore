@@ -6,6 +6,9 @@ node_modules/
 /web/dist/
 *.tsbuildinfo
 
+# Uploaded files (local storage)
+/server/uploads/
+
 # Env
 .env
 .env.*

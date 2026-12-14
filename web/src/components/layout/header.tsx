@@ -1,0 +1,211 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { Check, Languages, LogOut, Maximize, Minimize, Moon, Sun, UserRound, UsersRound } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Separator } from '@/components/ui/separator'
+import { SidebarTrigger } from '@/components/ui/sidebar'
+import { fmt, LOCALES, type Locale, menuTitle, useLocale, useT } from '@/i18n'
+import { errorMessage, useMe, useMyMenus } from '@/lib/queries'
+import { toast } from 'sonner'
+import { api } from '@/lib/api'
+import { useTheme } from '@/lib/theme'
+import type { MenuNode } from '@/lib/types'
+import { useAuth } from '@/stores/auth'
+import { useSettings } from '@/stores/settings'
+import { useTabs } from '@/stores/tabs'
+import { CommandSearch } from './command-search'
+import { ProgressBar } from './progress-bar'
+import { SettingsSheet } from './settings-sheet'
+
+/** Titles of the menus leading to `pathname`, root first. */
+function trail(nodes: MenuNode[], pathname: string): string[] {
+  for (const n of nodes) {
+    if (n.path === pathname) return [n.title]
+    const sub = trail(n.children, pathname)
+    if (sub.length) return [n.title, ...sub]
+  }
+  return []
+}
+
+function Crumbs() {
+  const t = useT()
+  const { pathname } = useLocation()
+  const { data: menus = [] } = useMyMenus()
+  const crumbs = useMemo(() => trail(menus, pathname), [menus, pathname])
+  return (
+    <Breadcrumb className="hidden min-w-0 sm:block [&_li]:whitespace-nowrap [&_ol]:flex-nowrap">
+      <BreadcrumbList>
+        {crumbs.map((c, i) => (
+          <Fragment key={c}>
+            {i > 0 && <BreadcrumbSeparator />}
+            <BreadcrumbItem>
+              {i === crumbs.length - 1 ? <BreadcrumbPage>{menuTitle(t, c)}</BreadcrumbPage> : <span>{menuTitle(t, c)}</span>}
+            </BreadcrumbItem>
+          </Fragment>
+        ))}
+      </BreadcrumbList>
+    </Breadcrumb>
+  )
+}
+
+function FullscreenButton() {
+  const t = useT()
+  const [full, setFull] = useState(!!document.fullscreenElement)
+  useEffect(() => {
+    const onChange = () => setFull(!!document.fullscreenElement)
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
+  const label = full ? t.layout.exitFullscreen : t.layout.fullscreen
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="hidden sm:inline-flex"
+      aria-label={label}
+      title={label}
+      onClick={() => (full ? document.exitFullscreen() : document.documentElement.requestFullscreen())}
+    >
+      {full ? <Minimize /> : <Maximize />}
+    </Button>
+  )
+}
+
+function LocaleMenu() {
+  const t = useT()
+  const { locale, setLocale } = useLocale()
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={t.layout.language} title={t.layout.language} />}>
+        <Languages />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {(Object.keys(LOCALES) as Locale[]).map((l) => (
+          <DropdownMenuItem key={l} onClick={() => setLocale(l)}>
+            {LOCALES[l]}
+            {l === locale && <Check className="ml-auto" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function ThemeToggle() {
+  const t = useT()
+  const { resolvedTheme, setTheme } = useTheme()
+  return (
+    <Button variant="ghost" size="icon" title={t.layout.toggleTheme} aria-label={t.layout.toggleTheme} onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
+      {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
+    </Button>
+  )
+}
+
+function UserMenu() {
+  const t = useT()
+  const { data: me } = useMe()
+  const logout = useAuth((s) => s.logout)
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const name = me?.nickname || me?.username || ''
+  const active = me?.roles.find((r) => r.id === me.active_role_id)
+  const switchRole = async (value: string) => {
+    const roleId = value === 'all' ? null : Number(value)
+    try {
+      await api.put('/auth/role', { role_id: roleId })
+    } catch (e) {
+      toast.error(errorMessage(e))
+      return
+    }
+    // Menus, permissions and data all depend on the role: start from a clean slate.
+    useTabs.setState({ tabs: [] })
+    queryClient.clear()
+    navigate('/', { replace: true })
+    const role = me?.roles.find((r) => r.id === roleId)
+    toast.success(fmt(t.auth.roleSwitched, { name: role?.name ?? t.auth.allRoles }))
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" className="h-9 gap-2 px-1.5" />}>
+        <Avatar className="size-7">
+          {me?.avatar && <AvatarImage src={me.avatar} alt={name} />}
+          <AvatarFallback className="bg-primary text-xs text-primary-foreground">{name.slice(0, 1).toUpperCase()}</AvatarFallback>
+        </Avatar>
+        <span className="hidden max-w-28 truncate text-sm font-medium lg:inline">{name}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-56">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="grid">
+            <span className="text-foreground">{name}</span>
+            <span className="font-normal">{active ? active.name : me?.roles.map((r) => r.name).join(', ')}</span>
+          </DropdownMenuLabel>
+        </DropdownMenuGroup>
+        <DropdownMenuSeparator />
+        {me && me.roles.length > 1 && (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <UsersRound /> {t.auth.switchRole}
+              <span className="ml-auto max-w-24 truncate pl-3 text-xs text-muted-foreground">{active?.name ?? t.auth.allRoles}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="min-w-44">
+              <DropdownMenuRadioGroup value={me.active_role_id === null ? 'all' : String(me.active_role_id)} onValueChange={switchRole}>
+                <DropdownMenuRadioItem value="all" closeOnClick>{t.auth.allRoles}</DropdownMenuRadioItem>
+                <DropdownMenuSeparator />
+                {me.roles.map((r) => <DropdownMenuRadioItem key={r.id} value={String(r.id)} closeOnClick>{r.name}</DropdownMenuRadioItem>)}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
+        <DropdownMenuItem onClick={() => navigate('/profile')}>
+          <UserRound /> {t.auth.profile}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={async () => {
+            // End this token on the server too; sign out locally even if that fails.
+            await api.post('/auth/logout').catch(() => {})
+            logout()
+            useTabs.setState({ tabs: [] })
+            queryClient.clear()
+            navigate('/login', { replace: true })
+          }}
+        >
+          <LogOut /> {t.auth.logout}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function Header() {
+  const showBreadcrumb = useSettings((s) => s.showBreadcrumb)
+  return (
+    <header className="relative flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      <SidebarTrigger />
+      {showBreadcrumb && (
+        <>
+          <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
+          <Crumbs />
+        </>
+      )}
+      <div className="ml-auto flex items-center gap-1">
+        <CommandSearch />
+        <FullscreenButton />
+        <LocaleMenu />
+        <ThemeToggle />
+        <SettingsSheet />
+        <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-5" />
+        <UserMenu />
+      </div>
+      <ProgressBar />
+    </header>
+  )
+}

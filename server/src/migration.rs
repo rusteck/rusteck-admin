@@ -10,12 +10,56 @@ pub struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(InitialSchema)]
+        vec![
+            Box::new(InitialSchema),
+            Box::new(MenuPermission),
+            Box::new(Security),
+            Box::new(LogBodies),
+            Box::new(DictsParams),
+            Box::new(Files),
+            Box::new(DataScope),
+            Box::new(MenuOptions),
+            Box::new(Jobs),
+        ]
     }
 }
 
 #[derive(DeriveMigrationName)]
 struct InitialSchema;
+
+/// Adds `sys_menus.permission` (button codes) to databases created before it existed.
+struct MenuPermission;
+
+// Named by hand: `DeriveMigrationName` uses the module name, which every migration here shares.
+impl MigrationName for MenuPermission {
+    fn name(&self) -> &str {
+        "m20261214_000001_menu_permission"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for MenuPermission {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // New databases already have it: the initial migration builds tables from the current entities.
+        if manager.has_column("sys_menus", "permission").await? {
+            return Ok(());
+        }
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("sys_menus"))
+                    .add_column(ColumnDef::new(Alias::new("permission")).string().null())
+                    .to_owned(),
+            )
+            .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(Table::alter().table(Alias::new("sys_menus")).drop_column(Alias::new("permission")).to_owned())
+            .await
+    }
+}
 
 async fn create<E: EntityTrait>(manager: &SchemaManager<'_>, entity: E) -> Result<(), DbErr> {
     let schema = Schema::new(manager.get_database_backend());
@@ -51,6 +95,233 @@ impl MigrationTrait for InitialSchema {
             "sys_roles",
             "sys_users",
         ] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn add_column_if_missing(manager: &SchemaManager<'_>, table: &str, column: ColumnDef) -> Result<(), DbErr> {
+    let mut column = column;
+    let name = column.get_column_name();
+    if manager.has_column(table, &name).await? {
+        return Ok(());
+    }
+    manager.alter_table(Table::alter().table(Alias::new(table)).add_column(&mut column).to_owned()).await
+}
+
+/// Login log, token blacklist, seed history and `sys_users.token_version`.
+struct Security;
+
+impl MigrationName for Security {
+    fn name(&self) -> &str {
+        "m20261215_000001_security"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Security {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, login_log::Entity).await?;
+        create(manager, jwt_blacklist::Entity).await?;
+        create(manager, seed_history::Entity).await?;
+        add_column_if_missing(
+            manager,
+            "sys_users",
+            ColumnDef::new(Alias::new("token_version")).integer().not_null().default(0).to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_seed_history", "sys_jwt_blacklist", "sys_login_logs"] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        manager
+            .alter_table(
+                Table::alter().table(Alias::new("sys_users")).drop_column(Alias::new("token_version")).to_owned(),
+            )
+            .await
+    }
+}
+
+/// `sys_operation_logs.request_body` / `response_body`.
+struct LogBodies;
+
+impl MigrationName for LogBodies {
+    fn name(&self) -> &str {
+        "m20261215_000002_log_bodies"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for LogBodies {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["request_body", "response_body"] {
+            add_column_if_missing(
+                manager,
+                "sys_operation_logs",
+                ColumnDef::new(Alias::new(column)).text().null().to_owned(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["request_body", "response_body"] {
+            manager
+                .alter_table(
+                    Table::alter().table(Alias::new("sys_operation_logs")).drop_column(Alias::new(column)).to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// Dictionaries and parameters.
+struct DictsParams;
+
+impl MigrationName for DictsParams {
+    fn name(&self) -> &str {
+        "m20261215_000003_dicts_params"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for DictsParams {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, dict::Entity).await?;
+        create(manager, dict_item::Entity).await?;
+        create(manager, param::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_params", "sys_dict_items", "sys_dicts"] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Media library.
+struct Files;
+
+impl MigrationName for Files {
+    fn name(&self) -> &str {
+        "m20261215_000004_files"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Files {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, file::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_files")).if_exists().to_owned()).await
+    }
+}
+
+/// Data scope and home page per role, the active role per user.
+struct DataScope;
+
+impl MigrationName for DataScope {
+    fn name(&self) -> &str {
+        "m20261216_000001_data_scope"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for DataScope {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, role_data_role::Entity).await?;
+        add_column_if_missing(
+            manager,
+            "sys_roles",
+            ColumnDef::new(Alias::new("data_scope")).string().not_null().default("all").to_owned(),
+        )
+        .await?;
+        add_column_if_missing(
+            manager,
+            "sys_roles",
+            ColumnDef::new(Alias::new("home_path")).string().not_null().default("/dashboard").to_owned(),
+        )
+        .await?;
+        add_column_if_missing(
+            manager,
+            "sys_users",
+            ColumnDef::new(Alias::new("active_role_id")).big_integer().null().to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for (table, column) in
+            [("sys_roles", "data_scope"), ("sys_roles", "home_path"), ("sys_users", "active_role_id")]
+        {
+            manager
+                .alter_table(Table::alter().table(Alias::new(table)).drop_column(Alias::new(column)).to_owned())
+                .await?;
+        }
+        manager.drop_table(Table::drop().table(Alias::new("sys_role_data_roles")).if_exists().to_owned()).await
+    }
+}
+
+/// Page cache, external links and query parameters on menus.
+struct MenuOptions;
+
+impl MigrationName for MenuOptions {
+    fn name(&self) -> &str {
+        "m20261216_000002_menu_options"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for MenuOptions {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let columns = [
+            ColumnDef::new(Alias::new("keep_alive")).boolean().not_null().default(false).to_owned(),
+            ColumnDef::new(Alias::new("link")).string().null().to_owned(),
+            ColumnDef::new(Alias::new("embed")).boolean().not_null().default(false).to_owned(),
+            ColumnDef::new(Alias::new("query")).string().null().to_owned(),
+        ];
+        for column in columns {
+            add_column_if_missing(manager, "sys_menus", column).await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["keep_alive", "link", "embed", "query"] {
+            manager
+                .alter_table(Table::alter().table(Alias::new("sys_menus")).drop_column(Alias::new(column)).to_owned())
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// Scheduled jobs and their runs.
+struct Jobs;
+
+impl MigrationName for Jobs {
+    fn name(&self) -> &str {
+        "m20261216_000003_jobs"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Jobs {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, job::Entity).await?;
+        create(manager, job_log::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_job_logs", "sys_jobs"] {
             manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
         }
         Ok(())

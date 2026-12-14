@@ -1,5 +1,5 @@
-import { useMutation } from '@tanstack/react-query'
-import { Hexagon } from 'lucide-react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Hexagon, RotateCw } from 'lucide-react'
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -7,24 +7,56 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { api } from '@/lib/api'
+import { useT } from '@/i18n'
+import { api, ApiError } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
+import { useSite } from '@/lib/site'
 import { useAuth } from '@/stores/auth'
+import { useSetupStatus } from '@/lib/setup'
 
 export function LoginPage() {
+  const t = useT()
   const { token, setToken } = useAuth()
   const navigate = useNavigate()
+  const site = useSite()
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
+  const [answer, setAnswer] = useState('')
+  // Shown when the server always wants one, or once it answered 428 (after failed logins).
+  const [needCaptcha, setNeedCaptcha] = useState(false)
+  const { data: options } = useQuery({ queryKey: ['login-options'], queryFn: () => api.get<{ captcha_always: boolean }>('/auth/options') })
+  const showCaptcha = needCaptcha || !!options?.captcha_always
+  const captcha = useQuery({
+    queryKey: ['captcha'],
+    queryFn: () => api.get<{ id: string; image: string }>('/auth/captcha'),
+    enabled: showCaptcha,
+    gcTime: 0,
+    staleTime: Infinity,
+  })
   const login = useMutation({
-    mutationFn: () => api.post<{ token: string }>('/auth/login', { username, password }),
+    mutationFn: () =>
+      api.post<{ token: string }>('/auth/login', {
+        username,
+        password,
+        ...(showCaptcha && captcha.data ? { captcha_id: captcha.data.id, captcha: answer } : {}),
+      }),
     onSuccess: (data) => {
       setToken(data.token)
       navigate('/', { replace: true })
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      toast.error(errorMessage(e))
+      if (e instanceof ApiError && e.status === 428) setNeedCaptcha(true)
+      // A captcha is single use: any failed attempt needs a fresh one.
+      if (showCaptcha || (e instanceof ApiError && e.status === 428)) {
+        setAnswer('')
+        captcha.refetch()
+      }
+    },
   })
 
+  const setup = useSetupStatus()
+  if (setup.data?.required) return <Navigate to="/setup" replace />
   if (token) return <Navigate to="/" replace />
 
   return (
@@ -34,8 +66,8 @@ export function LoginPage() {
           <div className="mx-auto mb-2 flex size-10 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Hexagon className="size-5" />
           </div>
-          <CardTitle className="text-xl">rusteck admin</CardTitle>
-          <CardDescription>Sign in to continue</CardDescription>
+          <CardTitle className="text-xl">{site.name} {t.auth.admin}</CardTitle>
+          <CardDescription>{t.auth.subtitle}</CardDescription>
         </CardHeader>
         <CardContent>
           <form
@@ -46,17 +78,35 @@ export function LoginPage() {
             }}
           >
             <div className="grid gap-2">
-              <Label htmlFor="username">Username</Label>
+              <Label htmlFor="username">{t.auth.username}</Label>
               <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t.auth.password}</Label>
               <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
             </div>
+            {showCaptcha && (
+              <div className="grid gap-2">
+                <Label htmlFor="captcha">{t.auth.captcha}</Label>
+                <div className="flex gap-2">
+                  <Input id="captcha" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={t.auth.captchaPlaceholder} autoComplete="off" required className="flex-1" />
+                  <button
+                    type="button"
+                    onClick={() => captcha.refetch()}
+                    title={t.auth.refreshCaptcha}
+                    aria-label={t.auth.refreshCaptcha}
+                    className="relative h-9 w-28 shrink-0 overflow-hidden rounded-md border bg-white"
+                  >
+                    {captcha.data && <img src={captcha.data.image} alt={t.auth.captcha} className="size-full object-cover" />}
+                    {captcha.isFetching && <RotateCw className="absolute inset-0 m-auto size-4 animate-spin text-muted-foreground" />}
+                  </button>
+                </div>
+              </div>
+            )}
             <Button type="submit" disabled={login.isPending}>
-              {login.isPending ? 'Signing in…' : 'Sign in'}
+              {login.isPending ? t.auth.signingIn : t.auth.signIn}
             </Button>
-            <p className="text-center text-xs text-muted-foreground">Demo accounts: admin / 123456 · demo / 123456</p>
+            <p className="text-center text-xs text-muted-foreground">{t.auth.demoHint}</p>
           </form>
         </CardContent>
       </Card>

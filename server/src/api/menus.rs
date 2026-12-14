@@ -33,6 +33,12 @@ pub struct MenuNode {
     pub icon: Option<String>,
     pub sort: i32,
     pub hidden: bool,
+    /// Present on buttons only.
+    pub permission: Option<String>,
+    pub keep_alive: bool,
+    pub link: Option<String>,
+    pub embed: bool,
+    pub query: Option<String>,
     #[schema(no_recursion)]
     pub children: Vec<MenuNode>,
 }
@@ -59,6 +65,11 @@ pub fn build_tree(menus: Vec<menu::Model>) -> Vec<MenuNode> {
                 icon: m.icon,
                 sort: m.sort,
                 hidden: m.hidden,
+                permission: m.permission,
+                keep_alive: m.keep_alive,
+                link: m.link,
+                embed: m.embed,
+                query: m.query,
             })
             .collect()
     }
@@ -83,12 +94,79 @@ pub struct MenuReq {
     pub icon: Option<String>,
     pub sort: i32,
     pub hidden: bool,
+    /// Makes this a button: an action code such as `system:user:create`. Buttons need a parent page
+    /// and ignore path, component and icon.
+    #[serde(default)]
+    pub permission: Option<String>,
+    #[serde(default)]
+    pub keep_alive: bool,
+    /// An external `https://…` address or same-origin `/…` path to open instead of a page.
+    #[serde(default)]
+    pub link: Option<String>,
+    /// With `link`: show it in a frame inside the app (at `path`) instead of a new browser tab.
+    #[serde(default)]
+    pub embed: bool,
+    /// Query string added when opening the page, without `?`.
+    #[serde(default)]
+    pub query: Option<String>,
 }
 
 impl MenuReq {
+    /// Trims the input and clears the fields a button does not use.
+    fn normalize(mut self) -> Self {
+        self.title = self.title.trim().into();
+        self.path = self.path.trim().into();
+        self.permission = super::users::non_empty(self.permission.map(|p| p.trim().to_owned()));
+        self.link = super::users::non_empty(self.link.map(|l| l.trim().to_owned()));
+        self.query = super::users::non_empty(self.query.map(|q| q.trim().trim_start_matches('?').to_owned()));
+        if self.link.is_some() {
+            // A link replaces the page; an embedded one still needs its own route.
+            self.component = None;
+        } else {
+            self.embed = false;
+        }
+        if self.permission.is_some() {
+            self.link = None;
+            self.embed = false;
+            self.query = None;
+            self.keep_alive = false;
+            self.path = String::new();
+            self.component = None;
+            self.icon = None;
+            self.hidden = false;
+        }
+        self
+    }
+
     async fn validate(&self, state: &AppState, self_id: Option<i64>) -> Result<(), AppError> {
-        if self.title.trim().is_empty() || !self.path.starts_with('/') {
-            return Err(AppError::bad_request("title is required and path must start with /"));
+        if self.title.is_empty() {
+            return Err(AppError::bad_request("title is required"));
+        }
+        if let Some(link) = &self.link {
+            let ok = link.starts_with("https://")
+                || link.starts_with("http://")
+                || (link.starts_with('/') && !link.starts_with("//"));
+            if !ok {
+                return Err(AppError::bad_request("link must start with https://, http:// or /"));
+            }
+            if self.embed && !self.path.starts_with('/') {
+                return Err(AppError::bad_request("an embedded link needs a path such as /docs"));
+            }
+        }
+        if let Some(code) = &self.permission {
+            if self.parent_id == 0 {
+                return Err(AppError::bad_request("a button must belong to a page"));
+            }
+            let taken = menu::Entity::find()
+                .filter(menu::Column::Permission.eq(code.as_str()))
+                .filter(menu::Column::Id.ne(self_id.unwrap_or(0)))
+                .count(&state.db)
+                .await?;
+            if taken > 0 {
+                return Err(AppError::Conflict(format!("permission code {code} already exists")));
+            }
+        } else if !self.path.starts_with('/') {
+            return Err(AppError::bad_request("path must start with /"));
         }
         if self.parent_id != 0 {
             // Walk up from the new parent; reaching self would create a cycle.
@@ -111,16 +189,22 @@ impl MenuReq {
 /// Create menu
 #[utoipa::path(post, path = "/menus", tag = "menus", request_body = MenuReq, security(("bearer" = [])))]
 async fn create_menu(State(state): State<AppState>, Json(req): Json<MenuReq>) -> ApiResult<i64> {
+    let req = req.normalize();
     req.validate(&state, None).await?;
     let now = Utc::now();
     let created = menu::ActiveModel {
         parent_id: Set(req.parent_id),
-        title: Set(req.title.trim().into()),
-        path: Set(req.path.trim().into()),
+        title: Set(req.title),
+        path: Set(req.path),
         component: Set(super::users::non_empty(req.component)),
         icon: Set(super::users::non_empty(req.icon)),
         sort: Set(req.sort),
         hidden: Set(req.hidden),
+        permission: Set(req.permission),
+        keep_alive: Set(req.keep_alive),
+        link: Set(req.link),
+        embed: Set(req.embed),
+        query: Set(req.query),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         ..Default::default()
@@ -134,15 +218,21 @@ async fn create_menu(State(state): State<AppState>, Json(req): Json<MenuReq>) ->
 #[utoipa::path(put, path = "/menus/{id}", tag = "menus", request_body = MenuReq, security(("bearer" = [])))]
 async fn update_menu(State(state): State<AppState>, Path(id): Path<i64>, Json(req): Json<MenuReq>) -> ApiResult<()> {
     let m = menu::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("menu"))?;
+    let req = req.normalize();
     req.validate(&state, Some(id)).await?;
     let mut am = m.into_active_model();
     am.parent_id = Set(req.parent_id);
-    am.title = Set(req.title.trim().into());
-    am.path = Set(req.path.trim().into());
+    am.title = Set(req.title);
+    am.path = Set(req.path);
     am.component = Set(super::users::non_empty(req.component));
     am.icon = Set(super::users::non_empty(req.icon));
     am.sort = Set(req.sort);
     am.hidden = Set(req.hidden);
+    am.permission = Set(req.permission);
+    am.keep_alive = Set(req.keep_alive);
+    am.link = Set(req.link);
+    am.embed = Set(req.embed);
+    am.query = Set(req.query);
     am.updated_at = Set(Utc::now().into());
     am.update(&state.db).await?;
     ok_empty()

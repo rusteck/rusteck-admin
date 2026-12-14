@@ -1,7 +1,9 @@
 import { createBrowserRouter, Navigate } from 'react-router'
-import { AppLayout } from '@/components/app-layout'
+import { AppLayout } from '@/components/layout/app-layout'
 import { DynamicPage, HomeRedirect } from '@/components/dynamic-page'
+import { ErrorPage } from '@/components/error-page'
 import { LoginPage } from '@/views/login'
+import { SetupPage } from '@/views/setup'
 import { useAuth } from '@/stores/auth'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -12,7 +14,8 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 // Pages are not declared here: the layout resolves the URL against the user's menus
 // (from the server) and loads `src/pages/<menu.component>.tsx`.
 export const router = createBrowserRouter([
-  { path: '/login', element: <LoginPage /> },
+  { path: '/login', element: <LoginPage />, errorElement: <ErrorPage /> },
+  { path: '/setup', element: <SetupPage />, errorElement: <ErrorPage /> },
   {
     path: '/',
     element: (
@@ -20,9 +23,16 @@ export const router = createBrowserRouter([
         <AppLayout />
       </RequireAuth>
     ),
+    errorElement: <ErrorPage />,
     children: [
-      { index: true, element: <HomeRedirect /> },
-      { path: '*', element: <DynamicPage /> },
+      {
+        // Errors inside a page keep the layout (sidebar, header) on screen.
+        errorElement: <ErrorPage />,
+        children: [
+          { index: true, element: <HomeRedirect /> },
+          { path: '*', element: <DynamicPage /> },
+        ],
+      },
     ],
   },
 ])

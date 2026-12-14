@@ -37,6 +37,11 @@ pub enum AppError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The login needs a (correct) captcha; the client should show one and retry.
+    #[error("{0}")]
+    CaptchaRequired(String),
+    #[error("{0}")]
+    TooManyRequests(String),
     #[error(transparent)]
     Db(#[from] DbErr),
     #[error(transparent)]
@@ -44,6 +49,9 @@ pub enum AppError {
 }
 
 impl AppError {
+    pub fn internal(e: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Internal(e.into())
+    }
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self::BadRequest(msg.into())
     }
@@ -60,6 +68,8 @@ impl IntoResponse for AppError {
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::CaptchaRequired(_) => StatusCode::PRECONDITION_REQUIRED,
+            Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Db(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let msg = if status.is_server_error() {

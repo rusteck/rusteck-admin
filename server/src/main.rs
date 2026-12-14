@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use rusteck_server::{auth::Jwt, build_app, config::Config};
+use rusteck_server::{auth::Jwt, build_app_with, config::Config};
 use sea_orm::{ConnectOptions, Database};
 use tower_http::{
     services::{ServeDir, ServeFile},
@@ -21,7 +21,8 @@ async fn main() -> anyhow::Result<()> {
     opts.sqlx_logging(false);
     let db = Database::connect(opts).await?;
 
-    let mut app = build_app(db, Jwt::new(&config.jwt_secret, config.jwt_expire_hours)).await?;
+    let mut app =
+        build_app_with(db, Jwt::new(&config.jwt_secret, config.jwt_expire_hours), config.settings.clone()).await?;
     if let Some(dir) = &config.static_dir {
         let index = format!("{dir}/index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));

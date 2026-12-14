@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { TableCell, TableRow } from '@/components/ui/table'
+import { fmt, useT } from '@/i18n'
 
 export function PageHeader({ title, description, children }: { title: string; description?: string; children?: React.ReactNode }) {
   return (
@@ -22,29 +23,36 @@ export function PageHeader({ title, description, children }: { title: string; de
 }
 
 export function ConfirmButton({
-  title, description, onConfirm, children, disabled,
+  title, description, onConfirm, children, disabled, trigger,
 }: {
   title: string
   description?: string
   onConfirm: () => void
   children?: React.ReactNode
   disabled?: boolean
+  /** Replaces the default trash icon button. */
+  trigger?: React.ReactElement
 }) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger
-        render={<Button variant="ghost" size="icon-sm" aria-label={title} disabled={disabled} className="text-destructive" />}
-      >
-        {children ?? <Trash2 />}
-      </AlertDialogTrigger>
+      {trigger ? (
+        <AlertDialogTrigger render={trigger} disabled={disabled} />
+      ) : (
+        <AlertDialogTrigger
+          render={<Button variant="ghost" size="icon-sm" aria-label={title} title={title} disabled={disabled} className="text-destructive" />}
+        >
+          {children ?? <Trash2 />}
+        </AlertDialogTrigger>
+      )}
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description && <AlertDialogDescription>{description}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{t.common.cancel}</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             onClick={() => {
@@ -52,7 +60,7 @@ export function ConfirmButton({
               onConfirm()
             }}
           >
-            Confirm
+            {t.common.confirm}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -61,16 +69,15 @@ export function ConfirmButton({
 }
 
 export function Pager({ page, pageSize, total, onChange }: { page: number; pageSize: number; total: number; onChange: (page: number) => void }) {
+  const t = useT()
   const pages = Math.max(1, Math.ceil(total / pageSize))
   return (
     <div className="flex items-center justify-end gap-2 pt-3 text-sm text-muted-foreground">
-      <span>
-        {total} total · page {page} of {pages}
-      </span>
-      <Button variant="outline" size="icon-sm" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label="Previous page">
+      <span>{fmt(t.common.total, { total, page, pages })}</span>
+      <Button variant="outline" size="icon-sm" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label={t.common.prevPage}>
         <ChevronLeft />
       </Button>
-      <Button variant="outline" size="icon-sm" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label="Next page">
+      <Button variant="outline" size="icon-sm" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label={t.common.nextPage}>
         <ChevronRight />
       </Button>
     </div>
@@ -78,10 +85,11 @@ export function Pager({ page, pageSize, total, onChange }: { page: number; pageS
 }
 
 export function EmptyRow({ cols, loading }: { cols: number; loading?: boolean }) {
+  const t = useT()
   return (
     <TableRow>
       <TableCell colSpan={cols} className="h-24 text-center text-muted-foreground">
-        {loading ? 'Loading…' : 'No data'}
+        {loading ? t.common.loading : t.common.noData}
       </TableCell>
     </TableRow>
   )
