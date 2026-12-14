@@ -1,8 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRound, Pencil, Plus, Search } from 'lucide-react'
-import { useState } from 'react'
+import { Ban, CircleCheck, FileSpreadsheet, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ConfirmButton, EmptyRow, Field, PageHeader, Pager, useForm } from '@/components/common'
+import { ConfirmButton, Field, PageHeader, useForm } from '@/components/common'
+import { ExportButton } from '@/components/export-button'
+import { type Column, DataTable, usePaging } from '@/components/data-table'
+import { FilterSelect } from '@/components/filter-select'
+import { SearchInput } from '@/components/search-input'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -11,12 +16,11 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime, useMe } from '@/lib/queries'
 import type { Page, Role, User } from '@/lib/types'
-
-const PAGE_SIZE = 10
 
 interface UserForm {
   username: string
@@ -30,9 +34,85 @@ interface UserForm {
 
 const EMPTY: UserForm = { username: '', password: '', nickname: '', email: '', phone: '', enabled: true, role_ids: [] }
 
-function UserDialog({ user, open, onOpenChange }: { user: User | null; open: boolean; onOpenChange: (open: boolean) => void }) {
+interface ImportResult {
+  created: number
+  skipped: number
+  errors: { row: number; message: string }[]
+}
+
+function ImportDialog({ onClose }: { onClose: () => void }) {
+  const t = useT()
   const queryClient = useQueryClient()
-  const { data: roles = [] } = useQuery({ queryKey: ['roles'], queryFn: () => api.get<Role[]>('/roles'), enabled: open })
+  const input = useRef<HTMLInputElement>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [result, setResult] = useState<ImportResult | null>(null)
+  const run = useMutation({
+    mutationFn: (f: File) => api.upload<ImportResult>('/users/import', [f]),
+    onSuccess: (r) => {
+      setResult(r)
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{t.users.importTitle}</DialogTitle></DialogHeader>
+        <ol className="grid list-decimal gap-1 pl-5 text-sm text-muted-foreground">
+          <li>
+            {t.users.importStep1}{' '}
+            <button type="button" className="font-medium text-primary underline-offset-4 hover:underline" onClick={() => api.download('/users/import-template').catch((e) => toast.error(errorMessage(e)))}>
+              {t.users.downloadTemplate}
+            </button>
+          </li>
+          <li>{t.users.importStep2}</li>
+        </ol>
+        <button
+          type="button"
+          onClick={() => input.current?.click()}
+          className="grid place-items-center gap-1 rounded-lg border-2 border-dashed px-4 py-8 text-sm text-muted-foreground transition hover:border-primary/50 hover:bg-muted/40"
+        >
+          <FileSpreadsheet className="size-8 text-primary/70" strokeWidth={1.5} />
+          {file ? <span className="font-medium text-foreground">{file.name}</span> : t.users.pickFile}
+        </button>
+        <input
+          ref={input}
+          type="file"
+          hidden
+          accept=".xlsx,.xls,.ods"
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null)
+            setResult(null)
+            e.target.value = ''
+          }}
+        />
+        {result && (
+          <div className="grid gap-2 rounded-md border p-3 text-sm">
+            <p>{fmt(t.users.importResult, { created: result.created, skipped: result.skipped, failed: result.errors.length })}</p>
+            {result.errors.length > 0 && (
+              <ul className="max-h-40 overflow-y-auto text-xs text-destructive">
+                {result.errors.map((e) => <li key={e.row}>{fmt(t.users.importRowError, { row: e.row })} {e.message}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{result ? t.common.close : t.common.cancel}</Button>
+          <Button disabled={!file || run.isPending} onClick={() => file && run.mutate(file)}>
+            <Upload /> {run.isPending ? t.users.importing : t.common.import}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+const useRoles = (enabled = true) => useQuery({ queryKey: ['roles'], queryFn: () => api.get<Role[]>('/roles'), enabled })
+
+function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const t = useT()
+  const queryClient = useQueryClient()
+  const { data: roles = [] } = useRoles()
   const form = useForm<UserForm>(
     user
       ? { ...EMPTY, username: user.username, nickname: user.nickname, email: user.email ?? '', phone: user.phone ?? '', enabled: user.enabled, role_ids: user.roles.map((r) => r.id) }
@@ -41,9 +121,9 @@ function UserDialog({ user, open, onOpenChange }: { user: User | null; open: boo
   const save = useMutation({
     mutationFn: () => (user ? api.put(`/users/${user.id}`, form.value) : api.post('/users', form.value)),
     onSuccess: () => {
-      toast.success(user ? 'User updated' : 'User created')
+      toast.success(user ? t.common.updated : t.common.created_ok)
       queryClient.invalidateQueries({ queryKey: ['users'] })
-      onOpenChange(false)
+      onClose()
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
@@ -51,34 +131,34 @@ function UserDialog({ user, open, onOpenChange }: { user: User | null; open: boo
     form.set('role_ids', on ? [...form.value.role_ids, id] : form.value.role_ids.filter((r) => r !== id))
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{user ? `Edit ${user.username}` : 'New user'}</DialogTitle>
+          <DialogTitle>{user ? fmt(t.users.edit, { name: user.username }) : t.users.new}</DialogTitle>
         </DialogHeader>
         <form id="user-form" className="grid gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Username" htmlFor="u-username">
+            <Field label={t.users.username} htmlFor="u-username">
               <Input id="u-username" value={form.value.username} disabled={!!user} onChange={(e) => form.set('username', e.target.value)} required />
             </Field>
-            <Field label="Nickname" htmlFor="u-nickname">
+            <Field label={t.users.nickname} htmlFor="u-nickname">
               <Input id="u-nickname" value={form.value.nickname} onChange={(e) => form.set('nickname', e.target.value)} />
             </Field>
           </div>
           {!user && (
-            <Field label="Password" htmlFor="u-password">
+            <Field label={t.users.password} htmlFor="u-password">
               <Input id="u-password" type="password" autoComplete="new-password" minLength={6} value={form.value.password} onChange={(e) => form.set('password', e.target.value)} required />
             </Field>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Email" htmlFor="u-email">
+            <Field label={t.users.email} htmlFor="u-email">
               <Input id="u-email" type="email" value={form.value.email} onChange={(e) => form.set('email', e.target.value)} />
             </Field>
-            <Field label="Phone" htmlFor="u-phone">
+            <Field label={t.users.phone} htmlFor="u-phone">
               <Input id="u-phone" value={form.value.phone} onChange={(e) => form.set('phone', e.target.value)} />
             </Field>
           </div>
-          <Field label="Roles">
+          <Field label={t.users.roles}>
             <div className="flex flex-wrap gap-4">
               {roles.map((r) => (
                 <Label key={r.id} className="font-normal">
@@ -90,42 +170,43 @@ function UserDialog({ user, open, onOpenChange }: { user: User | null; open: boo
           </Field>
           <Label className="font-normal">
             <Switch checked={form.value.enabled} onCheckedChange={(on) => form.set('enabled', on)} />
-            Enabled
+            {t.common.enabled}
           </Label>
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit" form="user-form" disabled={save.isPending}>Save</Button>
+          <Button variant="outline" onClick={onClose}>{t.common.cancel}</Button>
+          <Button type="submit" form="user-form" disabled={save.isPending}>{t.common.save}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
 
-function PasswordDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+function PasswordDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const t = useT()
   const [password, setPassword] = useState('')
   const reset = useMutation({
-    mutationFn: () => api.put(`/users/${user!.id}/password`, { password }),
+    mutationFn: () => api.put(`/users/${user.id}/password`, { password }),
     onSuccess: () => {
-      toast.success('Password reset')
+      toast.success(t.users.resetDone)
       onClose()
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
   return (
-    <Dialog open={!!user} onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>Reset password for {user?.username}</DialogTitle>
+          <DialogTitle>{fmt(t.users.resetFor, { name: user.username })}</DialogTitle>
         </DialogHeader>
         <form id="pwd-form" onSubmit={(e) => { e.preventDefault(); reset.mutate() }}>
-          <Field label="New password" htmlFor="reset-pwd">
+          <Field label={t.users.newPassword} htmlFor="reset-pwd">
             <Input id="reset-pwd" type="password" autoComplete="new-password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} required />
           </Field>
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button type="submit" form="pwd-form" disabled={reset.isPending}>Reset</Button>
+          <Button variant="outline" onClick={onClose}>{t.common.cancel}</Button>
+          <Button type="submit" form="pwd-form" disabled={reset.isPending}>{t.users.reset}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -133,92 +214,185 @@ function PasswordDialog({ user, onClose }: { user: User | null; onClose: () => v
 }
 
 export default function UsersPage() {
+  const t = useT()
   const queryClient = useQueryClient()
   const { data: me } = useMe()
-  const [page, setPage] = useState(1)
-  const [keyword, setKeyword] = useState('')
-  const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState<{ user: User | null; key: number } | null>(null)
+  const { data: roles = [] } = useRoles()
+  const can = usePermission()
+  const paging = usePaging()
+  const [filters, setFilters] = useState({ keyword: '', enabled: '', role_id: '' })
+  const [selected, setSelected] = useState<Set<number | string>>(new Set())
+  const [editing, setEditing] = useState<{ user: User | null } | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
+  const [importing, setImporting] = useState(false)
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['users', page, search],
-    queryFn: () => api.get<Page<User>>('/users', { page, page_size: PAGE_SIZE, keyword: search }),
+  const query = useQuery({
+    queryKey: ['users', paging.page, paging.pageSize, filters],
+    queryFn: () => api.get<Page<User>>('/users', { page: paging.page, page_size: paging.pageSize, ...filters }),
     placeholderData: keepPreviousData,
   })
-  const remove = useMutation({
-    mutationFn: (id: number) => api.del(`/users/${id}`),
-    onSuccess: () => {
-      toast.success('User deleted')
-      queryClient.invalidateQueries({ queryKey: ['users'] })
-    },
+  const filter = (patch: Partial<typeof filters>) => {
+    paging.reset()
+    setSelected(new Set())
+    setFilters((f) => ({ ...f, ...patch }))
+  }
+  const done = (msg: string) => {
+    toast.success(msg)
+    setSelected(new Set())
+    queryClient.invalidateQueries({ queryKey: ['users'] })
+  }
+  const setStatus = useMutation({
+    mutationFn: ({ ids, enabled }: { ids: number[]; enabled: boolean }) => api.put('/users/status', { ids, enabled }),
+    onSuccess: () => done(t.users.statusChanged),
     onError: (e) => toast.error(errorMessage(e)),
   })
+  const remove = useMutation({
+    mutationFn: (ids: number[]) => api.del('/users', { ids }),
+    onSuccess: () => done(t.common.deleted),
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const selectedIds = [...selected] as number[]
+
+  const columns: Column<User>[] = [
+    {
+      id: 'user',
+      header: t.users.username,
+      fixed: true,
+      cell: (u) => (
+        <div className="flex items-center gap-3">
+          <Avatar className="size-8">
+            {u.avatar && <AvatarImage src={u.avatar} alt={u.nickname} />}
+            <AvatarFallback className="text-xs">{(u.nickname || u.username).slice(0, 1).toUpperCase()}</AvatarFallback>
+          </Avatar>
+          <div className="grid leading-tight">
+            <span className="font-medium">{u.username}</span>
+            <span className="text-xs text-muted-foreground">{u.nickname}</span>
+          </div>
+        </div>
+      ),
+    },
+    { id: 'roles', header: t.users.roles, cell: (u) => <div className="flex flex-wrap gap-1">{u.roles.map((r) => <Badge key={r.id} variant="secondary">{r.name}</Badge>)}</div> },
+    { id: 'email', header: t.users.email, cell: (u) => u.email || <span className="text-muted-foreground">–</span> },
+    { id: 'phone', header: t.users.phone, cell: (u) => u.phone || <span className="text-muted-foreground">–</span>, defaultHidden: true },
+    {
+      id: 'status',
+      header: t.users.status,
+      cell: (u) => (
+        <Switch
+          checked={u.enabled}
+          disabled={u.id === me?.id || setStatus.isPending || !can('system:user:edit')}
+          onCheckedChange={(enabled) => setStatus.mutate({ ids: [u.id], enabled })}
+          aria-label={t.users.status}
+        />
+      ),
+    },
+    { id: 'created', header: t.common.created, cell: (u) => <span className="text-muted-foreground">{formatTime(u.created_at)}</span> },
+    {
+      id: 'actions',
+      header: t.common.actions,
+      fixed: true,
+      className: 'w-32 text-right',
+      cell: (u) => (
+        <div className="flex justify-end">
+          {can('system:user:edit') && (
+            <Button variant="ghost" size="icon-sm" aria-label={t.common.edit} title={t.common.edit} onClick={() => setEditing({ user: u })}>
+              <Pencil />
+            </Button>
+          )}
+          {can('system:user:reset-password') && (
+            <Button variant="ghost" size="icon-sm" aria-label={t.users.resetPassword} title={t.users.resetPassword} onClick={() => setResetting(u)}>
+              <KeyRound />
+            </Button>
+          )}
+          {can('system:user:delete') && (
+            <ConfirmButton
+              title={fmt(t.users.deleteConfirm, { name: u.username })}
+              description={t.common.cannotUndo}
+              disabled={u.id === me?.id}
+              onConfirm={() => remove.mutate([u.id])}
+            />
+          )}
+        </div>
+      ),
+    },
+  ]
 
   return (
     <>
-      <PageHeader title="Users" description="Accounts and the roles they hold.">
-        <form className="relative" onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(keyword) }}>
-          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="w-56 pl-8" placeholder="Search name, email, phone" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-        </form>
-        <Button onClick={() => setEditing({ user: null, key: Date.now() })}>
-          <Plus /> New user
-        </Button>
-      </PageHeader>
+      <PageHeader title={t.users.title} description={t.users.description} />
       <Card>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Username</TableHead>
-                <TableHead>Nickname</TableHead>
-                <TableHead>Roles</TableHead>
-                <TableHead>Contact</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Created</TableHead>
-                <TableHead className="w-28 text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {!data?.list.length && <EmptyRow cols={7} loading={isLoading} />}
-              {data?.list.map((u) => (
-                <TableRow key={u.id}>
-                  <TableCell className="font-medium">{u.username}</TableCell>
-                  <TableCell>{u.nickname}</TableCell>
-                  <TableCell className="space-x-1">
-                    {u.roles.map((r) => <Badge key={r.id} variant="secondary">{r.name}</Badge>)}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{[u.email, u.phone].filter(Boolean).join(' · ') || '–'}</TableCell>
-                  <TableCell>
-                    <Badge variant={u.enabled ? 'default' : 'outline'}>{u.enabled ? 'Enabled' : 'Disabled'}</Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{formatTime(u.created_at)}</TableCell>
-                  <TableCell className="text-right">
-                    <Button variant="ghost" size="icon-sm" aria-label="Edit" onClick={() => setEditing({ user: u, key: Date.now() })}>
-                      <Pencil />
+          <DataTable
+            id="users"
+            columns={
+              can('system:user:edit') || can('system:user:reset-password') || can('system:user:delete')
+                ? columns
+                : columns.filter((c) => c.id !== 'actions')
+            }
+            rows={query.data?.list}
+            rowKey={(u) => u.id}
+            loading={query.isFetching}
+            onRefresh={() => query.refetch()}
+            pagination={paging.props(query.data?.total ?? 0)}
+            selection={can('system:user:edit') || can('system:user:delete') ? { selected, onChange: setSelected, disabled: (u) => u.id === me?.id } : undefined}
+            filters={
+              <>
+                <SearchInput value={filters.keyword} onChange={(keyword) => filter({ keyword })} placeholder={t.users.searchPlaceholder} />
+                <FilterSelect
+                  value={filters.enabled}
+                  onChange={(enabled) => filter({ enabled })}
+                  allLabel={t.users.allStatus}
+                  options={[{ value: 'true', label: t.common.enabled }, { value: 'false', label: t.common.disabled }]}
+                />
+                <FilterSelect
+                  value={filters.role_id}
+                  onChange={(role_id) => filter({ role_id })}
+                  allLabel={t.users.allRoles}
+                  options={roles.map((r) => ({ value: String(r.id), label: r.name }))}
+                />
+              </>
+            }
+            actions={
+              <>
+                {can('system:user:import') && (
+                  <Button variant="outline" size="sm" onClick={() => setImporting(true)}><Upload /> {t.common.import}</Button>
+                )}
+                {can('system:user:export') && <ExportButton path="/users/export" query={filters} />}
+                {can('system:user:create') && (
+                  <Button size="sm" onClick={() => setEditing({ user: null })}>
+                    <Plus /> {t.users.new}
+                  </Button>
+                )}
+              </>
+            }
+            batchActions={
+              <>
+                {can('system:user:edit') && (
+                  <>
+                    <Button variant="ghost" size="sm" onClick={() => setStatus.mutate({ ids: selectedIds, enabled: true })}>
+                      <CircleCheck /> {t.users.enable}
                     </Button>
-                    <Button variant="ghost" size="icon-sm" aria-label="Reset password" onClick={() => setResetting(u)}>
-                      <KeyRound />
+                    <Button variant="ghost" size="sm" onClick={() => setStatus.mutate({ ids: selectedIds, enabled: false })}>
+                      <Ban /> {t.users.disable}
                     </Button>
-                    <ConfirmButton
-                      title={`Delete ${u.username}?`}
-                      description="This cannot be undone."
-                      disabled={u.id === me?.id}
-                      onConfirm={() => remove.mutate(u.id)}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          {data && <Pager page={page} pageSize={PAGE_SIZE} total={data.total} onChange={setPage} />}
+                  </>
+                )}
+                {can('system:user:delete') && (
+                  <ConfirmButton
+                    title={fmt(t.common.batchDeleteConfirm, { count: selected.size })}
+                    description={t.common.cannotUndo}
+                    onConfirm={() => remove.mutate(selectedIds)}
+                    trigger={<Button variant="ghost" size="sm" className="text-destructive"><Trash2 /> {t.common.batchDelete}</Button>}
+                  />
+                )}
+              </>
+            }
+          />
         </CardContent>
       </Card>
-      {editing && (
-        <UserDialog key={editing.key} user={editing.user} open onOpenChange={(open) => !open && setEditing(null)} />
-      )}
-      <PasswordDialog key={resetting?.id ?? 0} user={resetting} onClose={() => setResetting(null)} />
+      {editing && <UserDialog user={editing.user} onClose={() => setEditing(null)} />}
+      {resetting && <PasswordDialog user={resetting} onClose={() => setResetting(null)} />}
+      {importing && <ImportDialog onClose={() => setImporting(false)} />}
     </>
   )
 }

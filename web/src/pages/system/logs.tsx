@@ -1,107 +1,168 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Search, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { EmptyRow, MethodBadge, PageHeader, Pager } from '@/components/common'
+import { ExportButton } from '@/components/export-button'
+import { ConfirmButton, MethodBadge, PageHeader } from '@/components/common'
+import { JsonBlock } from '@/components/json-block'
+import { type Column, DataTable, usePaging } from '@/components/data-table'
+import { FilterSelect } from '@/components/filter-select'
+import { SearchInput } from '@/components/search-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { dayBound } from '@/lib/time'
+import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime } from '@/lib/queries'
 import type { OperationLog, Page } from '@/lib/types'
 
-const PAGE_SIZE = 15
+const METHODS = ['POST', 'PUT', 'PATCH', 'DELETE']
 
-function StatusBadge({ status }: { status: number }) {
-  const variant = status >= 500 ? 'destructive' : status >= 400 ? 'outline' : 'secondary'
-  return <Badge variant={variant} className="font-mono">{status}</Badge>
+export function StatusBadge({ status }: { status: number }) {
+  const tone =
+    status >= 500
+      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+      : status >= 400
+        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+  return <Badge variant="secondary" className={`font-mono ${tone}`}>{status}</Badge>
+}
+
+function LogDetail({ log, onClose }: { log: OperationLog; onClose: () => void }) {
+  const t = useT()
+  const rows: [string, React.ReactNode][] = [
+    [t.logs.user, log.username ?? '–'],
+    [t.logs.method, <MethodBadge key="m" method={log.method} />],
+    [t.logs.path, <code key="p" className="font-mono text-xs break-all">{log.path}</code>],
+    [t.logs.status, <StatusBadge key="s" status={log.status} />],
+    [t.logs.latency, `${log.latency_ms} ms`],
+    [t.logs.ip, log.ip ?? '–'],
+    [t.logs.time, formatTime(log.created_at)],
+    [t.logs.userAgent, <span key="ua" className="text-xs break-all text-muted-foreground">{log.user_agent ?? '–'}</span>],
+  ]
+  return (
+    <Sheet open onOpenChange={(open) => !open && onClose()}>
+      <SheetContent className="overflow-y-auto sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle>{fmt(t.logs.detailTitle, { id: log.id })}</SheetTitle>
+          <SheetDescription>{log.method} {log.path}</SheetDescription>
+        </SheetHeader>
+        <dl className="grid grid-cols-[6rem_1fr] gap-x-4 gap-y-3 px-4 text-sm">
+          {rows.map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="text-muted-foreground">{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="grid gap-4 overflow-y-auto px-4 pb-4">
+          <JsonBlock label={t.logs.requestBody} text={log.request_body} />
+          <JsonBlock label={t.logs.responseBody} text={log.response_body} />
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
 }
 
 export default function LogsPage() {
+  const t = useT()
   const queryClient = useQueryClient()
-  const [page, setPage] = useState(1)
-  const [keyword, setKeyword] = useState('')
-  const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const can = usePermission()
+  const paging = usePaging(20)
+  const [filters, setFilters] = useState({ keyword: '', method: '', result: '', from: '', to: '' })
+  const [selected, setSelected] = useState<Set<number | string>>(new Set())
+  const [detail, setDetail] = useState<OperationLog | null>(null)
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['logs', page, search],
-    queryFn: () => api.get<Page<OperationLog>>('/operation-logs', { page, page_size: PAGE_SIZE, keyword: search }),
+  const query = useQuery({
+    queryKey: ['logs', paging.page, paging.pageSize, filters],
+    queryFn: () =>
+      api.get<Page<OperationLog>>('/operation-logs', {
+        page: paging.page,
+        page_size: paging.pageSize,
+        keyword: filters.keyword,
+        method: filters.method,
+        result: filters.result,
+        start: dayBound(filters.from),
+        end: dayBound(filters.to, true),
+      }),
     placeholderData: keepPreviousData,
   })
+  const filter = (patch: Partial<typeof filters>) => {
+    paging.reset()
+    setSelected(new Set())
+    setFilters((f) => ({ ...f, ...patch }))
+  }
   const remove = useMutation({
-    mutationFn: () => api.del<number>('/operation-logs', { ids: [...selected] }),
+    mutationFn: (ids: number[]) => api.del<number>('/operation-logs', { ids }),
     onSuccess: (n) => {
-      toast.success(`Deleted ${n} log(s)`)
+      toast.success(fmt(t.logs.deletedCount, { count: n }))
       setSelected(new Set())
       queryClient.invalidateQueries({ queryKey: ['logs'] })
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
-  const ids = data?.list.map((l) => l.id) ?? []
-  const allSelected = ids.length > 0 && ids.every((id) => selected.has(id))
-  const toggle = (list: number[], on: boolean) =>
-    setSelected((s) => {
-      const next = new Set(s)
-      for (const id of list) {
-        if (on) next.add(id)
-        else next.delete(id)
-      }
-      return next
-    })
+
+  const columns: Column<OperationLog>[] = [
+    { id: 'user', header: t.logs.user, cell: (l) => <span className="font-medium">{l.username ?? '–'}</span> },
+    { id: 'method', header: t.logs.method, className: 'w-24', cell: (l) => <MethodBadge method={l.method} /> },
+    { id: 'path', header: t.logs.path, fixed: true, cell: (l) => <code className="font-mono text-xs">{l.path}</code> },
+    { id: 'status', header: t.logs.status, cell: (l) => <StatusBadge status={l.status} /> },
+    { id: 'latency', header: t.logs.latency, cell: (l) => <span className="tabular-nums">{l.latency_ms} ms</span> },
+    { id: 'ip', header: t.logs.ip, cell: (l) => <span className="text-muted-foreground">{l.ip ?? '–'}</span> },
+    { id: 'ua', header: t.logs.userAgent, defaultHidden: true, cell: (l) => <span className="line-clamp-1 max-w-64 text-xs text-muted-foreground">{l.user_agent ?? '–'}</span> },
+    { id: 'time', header: t.logs.time, cell: (l) => <span className="text-muted-foreground">{formatTime(l.created_at)}</span> },
+  ]
 
   return (
     <>
-      <PageHeader title="Operation logs" description="Every write request: who, what, result and how long it took.">
-        <form className="relative" onSubmit={(e) => { e.preventDefault(); setPage(1); setSearch(keyword) }}>
-          <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="w-56 pl-8" placeholder="Search user or path" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
-        </form>
-        <Button variant="destructive" disabled={selected.size === 0 || remove.isPending} onClick={() => remove.mutate()}>
-          <Trash2 /> Delete selected ({selected.size})
-        </Button>
-      </PageHeader>
+      <PageHeader title={t.logs.title} description={t.logs.description} />
       <Card>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-10">
-                  <Checkbox checked={allSelected} onCheckedChange={(on) => toggle(ids, on)} aria-label="Select page" />
-                </TableHead>
-                <TableHead>User</TableHead>
-                <TableHead className="w-24">Method</TableHead>
-                <TableHead>Path</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Latency</TableHead>
-                <TableHead>IP</TableHead>
-                <TableHead>Time</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {!data?.list.length && <EmptyRow cols={8} loading={isLoading} />}
-              {data?.list.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell>
-                    <Checkbox checked={selected.has(l.id)} onCheckedChange={(on) => toggle([l.id], on)} aria-label="Select row" />
-                  </TableCell>
-                  <TableCell className="font-medium">{l.username ?? '–'}</TableCell>
-                  <TableCell><MethodBadge method={l.method} /></TableCell>
-                  <TableCell><code className="font-mono text-xs">{l.path}</code></TableCell>
-                  <TableCell><StatusBadge status={l.status} /></TableCell>
-                  <TableCell className="tabular-nums">{l.latency_ms} ms</TableCell>
-                  <TableCell className="text-muted-foreground">{l.ip ?? '–'}</TableCell>
-                  <TableCell className="text-muted-foreground">{formatTime(l.created_at)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          {data && <Pager page={page} pageSize={PAGE_SIZE} total={data.total} onChange={setPage} />}
+          <DataTable
+            id="logs"
+            columns={columns}
+            rows={query.data?.list}
+            rowKey={(l) => l.id}
+            loading={query.isFetching}
+            onRefresh={() => query.refetch()}
+            pagination={paging.props(query.data?.total ?? 0)}
+            selection={can('system:log:delete') ? { selected, onChange: setSelected } : undefined}
+            onRowClick={setDetail}
+            filters={
+              <>
+                <SearchInput value={filters.keyword} onChange={(keyword) => filter({ keyword })} placeholder={t.logs.searchPlaceholder} />
+                <FilterSelect value={filters.method} onChange={(method) => filter({ method })} allLabel={t.apiAdmin.allMethods} className="w-32" options={METHODS.map((m) => ({ value: m, label: m }))} />
+                <FilterSelect
+                  value={filters.result}
+                  onChange={(result) => filter({ result })}
+                  allLabel={t.logs.allResults}
+                  className="w-32"
+                  options={[{ value: 'success', label: t.logs.success }, { value: 'error', label: t.logs.failed }]}
+                />
+                <div className="flex items-center gap-1">
+                  <Input type="date" aria-label={t.logs.from} title={t.logs.from} className="w-36" value={filters.from} onChange={(e) => filter({ from: e.target.value })} />
+                  <span className="text-muted-foreground">–</span>
+                  <Input type="date" aria-label={t.logs.to} title={t.logs.to} className="w-36" value={filters.to} onChange={(e) => filter({ to: e.target.value })} />
+                </div>
+              </>
+            }
+            actions={can('system:log:export') && <ExportButton path="/operation-logs/export" query={{ keyword: filters.keyword, method: filters.method, result: filters.result, start: dayBound(filters.from), end: dayBound(filters.to, true) }} />}
+            batchActions={
+              <ConfirmButton
+                title={fmt(t.common.batchDeleteConfirm, { count: selected.size })}
+                description={t.common.cannotUndo}
+                onConfirm={() => remove.mutate([...selected] as number[])}
+                trigger={<Button variant="ghost" size="sm" className="text-destructive"><Trash2 /> {t.common.batchDelete}</Button>}
+              />
+            }
+          />
         </CardContent>
       </Card>
+      {detail && <LogDetail log={detail} onClose={() => setDetail(null)} />}
     </>
   )
 }

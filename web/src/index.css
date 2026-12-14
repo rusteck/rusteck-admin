@@ -67,6 +67,8 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
+    --chart-success: #257de0;
+    --chart-error: #d03b3b;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -102,6 +104,8 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
+    --chart-success: #338ced;
+    --chart-error: #e5605b;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -127,4 +131,32 @@
   html {
     @apply font-sans;
     }
+}
+/* Accent colors (Settings → Accent color). Neutral keeps the stock shadcn palette. */
+[data-accent="blue"] { --accent-l: oklch(0.546 0.245 262.881); --accent-d: oklch(0.623 0.214 259.815); }
+[data-accent="green"] { --accent-l: oklch(0.596 0.145 163.225); --accent-d: oklch(0.696 0.17 162.48); }
+[data-accent="violet"] { --accent-l: oklch(0.541 0.281 293.009); --accent-d: oklch(0.606 0.25 292.717); }
+[data-accent="orange"] { --accent-l: oklch(0.646 0.222 41.116); --accent-d: oklch(0.705 0.213 47.604); }
+[data-accent="rose"] { --accent-l: oklch(0.586 0.253 17.585); --accent-d: oklch(0.645 0.246 16.439); }
+
+:root[data-accent]:not([data-accent="neutral"]) {
+  --primary: var(--accent-l);
+  --primary-foreground: oklch(0.985 0 0);
+  --ring: var(--accent-l);
+  --sidebar-primary: var(--accent-l);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-ring: var(--accent-l);
+}
+
+:root.dark[data-accent]:not([data-accent="neutral"]) {
+  --primary: var(--accent-d);
+  --ring: var(--accent-d);
+  --sidebar-primary: var(--accent-d);
+  --sidebar-ring: var(--accent-d);
+}
+
+/* Thin progress bar shown while requests are in flight. */
+@keyframes rusteck-progress {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
 }

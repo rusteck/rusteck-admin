@@ -13,7 +13,8 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::IdsBody;
 use crate::{
-    entity::{api, menu, role, role_api, role_menu, user_role},
+    datascope,
+    entity::{api, menu, role, role_api, role_data_role, role_menu, user, user_role},
     error::{ApiResult, AppError, ok, ok_empty},
     middleware::auth::ADMIN_ROLE,
     state::AppState,
@@ -25,6 +26,7 @@ pub fn routes() -> OpenApiRouter<AppState> {
         .routes(routes!(update_role, delete_role))
         .routes(routes!(get_role_menus, set_role_menus))
         .routes(routes!(get_role_apis, set_role_apis))
+        .routes(routes!(get_data_scope, set_data_scope))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -33,6 +35,8 @@ pub struct RoleVo {
     pub name: String,
     pub code: String,
     pub description: Option<String>,
+    pub data_scope: String,
+    pub home_path: String,
     pub user_count: u64,
     pub created_at: DateTime<FixedOffset>,
 }
@@ -50,6 +54,8 @@ async fn list_roles(State(state): State<AppState>) -> ApiResult<Vec<RoleVo>> {
             name: r.name,
             code: r.code,
             description: r.description,
+            data_scope: r.data_scope,
+            home_path: r.home_path,
             user_count,
             created_at: r.created_at,
         });
@@ -62,6 +68,16 @@ pub struct RoleReq {
     pub name: String,
     pub code: String,
     pub description: Option<String>,
+    /// Page opened after sign-in; defaults to `/dashboard`.
+    pub home_path: Option<String>,
+}
+
+fn home_path(req: &RoleReq) -> Result<String, AppError> {
+    let path = req.home_path.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("/dashboard");
+    if !path.starts_with('/') || path.starts_with("//") {
+        return Err(AppError::bad_request("home page must be an app path such as /dashboard"));
+    }
+    Ok(path.to_owned())
 }
 
 impl RoleReq {
@@ -85,7 +101,9 @@ async fn create_role(State(state): State<AppState>, Json(req): Json<RoleReq>) ->
     let created = role::ActiveModel {
         name: Set(name),
         code: Set(code),
-        description: Set(super::users::non_empty(req.description)),
+        description: Set(super::users::non_empty(req.description.clone())),
+        home_path: Set(home_path(&req)?),
+        data_scope: Set(datascope::ALL.into()),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         ..Default::default()
@@ -118,6 +136,7 @@ async fn update_role(State(state): State<AppState>, Path(id): Path<i64>, Json(re
     let mut am = r.into_active_model();
     am.name = Set(name);
     am.code = Set(code);
+    am.home_path = Set(home_path(&req)?);
     am.description = Set(super::users::non_empty(req.description));
     am.updated_at = Set(Utc::now().into());
     am.update(&state.db).await?;
@@ -135,6 +154,19 @@ async fn delete_role(State(state): State<AppState>, Path(id): Path<i64>) -> ApiR
     user_role::Entity::delete_many().filter(user_role::Column::RoleId.eq(id)).exec(&txn).await?;
     role_menu::Entity::delete_many().filter(role_menu::Column::RoleId.eq(id)).exec(&txn).await?;
     role_api::Entity::delete_many().filter(role_api::Column::RoleId.eq(id)).exec(&txn).await?;
+    role_data_role::Entity::delete_many()
+        .filter(
+            sea_orm::Condition::any()
+                .add(role_data_role::Column::RoleId.eq(id))
+                .add(role_data_role::Column::TargetRoleId.eq(id)),
+        )
+        .exec(&txn)
+        .await?;
+    user::Entity::update_many()
+        .col_expr(user::Column::ActiveRoleId, sea_orm::sea_query::Expr::value(Option::<i64>::None))
+        .filter(user::Column::ActiveRoleId.eq(id))
+        .exec(&txn)
+        .await?;
     role::Entity::delete_by_id(id).exec(&txn).await?;
     txn.commit().await?;
     ok_empty()
@@ -221,6 +253,67 @@ async fn set_role_apis(State(state): State<AppState>, Path(id): Path<i64>, Json(
         .exec(&txn)
         .await?;
     }
+    txn.commit().await?;
+    ok_empty()
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct DataScopeBody {
+    /// `all`, `roles` or `self`.
+    pub scope: String,
+    /// With `roles`: users holding these roles are visible.
+    #[serde(default)]
+    pub role_ids: Vec<i64>,
+}
+
+/// Data scope of a role
+#[utoipa::path(get, path = "/roles/{id}/data-scope", tag = "roles", security(("bearer" = [])),
+    responses((status = 200, body = DataScopeBody)))]
+async fn get_data_scope(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<DataScopeBody> {
+    let r = find_role(&state, id).await?;
+    let role_ids = role_data_role::Entity::find()
+        .filter(role_data_role::Column::RoleId.eq(id))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|r| r.target_role_id)
+        .collect();
+    ok(DataScopeBody { scope: r.data_scope, role_ids })
+}
+
+/// Set the data scope of a role
+#[utoipa::path(put, path = "/roles/{id}/data-scope", tag = "roles", request_body = DataScopeBody, security(("bearer" = [])))]
+async fn set_data_scope(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<DataScopeBody>,
+) -> ApiResult<()> {
+    let r = find_role(&state, id).await?;
+    if !datascope::SCOPES.contains(&body.scope.as_str()) {
+        return Err(AppError::bad_request("scope must be all, roles or self"));
+    }
+    let mut ids = if body.scope == datascope::ROLES { body.role_ids } else { Vec::new() };
+    ids.sort_unstable();
+    ids.dedup();
+    if !ids.is_empty()
+        && role::Entity::find().filter(role::Column::Id.is_in(ids.clone())).count(&state.db).await? as usize
+            != ids.len()
+    {
+        return Err(AppError::bad_request("unknown role id"));
+    }
+    let txn = state.db.begin().await?;
+    role_data_role::Entity::delete_many().filter(role_data_role::Column::RoleId.eq(id)).exec(&txn).await?;
+    if !ids.is_empty() {
+        role_data_role::Entity::insert_many(
+            ids.into_iter().map(|t| role_data_role::ActiveModel { role_id: Set(id), target_role_id: Set(t) }),
+        )
+        .exec(&txn)
+        .await?;
+    }
+    let mut am = r.into_active_model();
+    am.data_scope = Set(body.scope);
+    am.updated_at = Set(Utc::now().into());
+    am.update(&txn).await?;
     txn.commit().await?;
     ok_empty()
 }

@@ -13,6 +13,12 @@ pub struct Model {
     pub latency_ms: i64,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
+    /// JSON request body (secrets masked, truncated to 4 KB).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub request_body: Option<String>,
+    /// JSON response body (truncated to 4 KB).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub response_body: Option<String>,
     #[sea_orm(indexed)]
     pub created_at: DateTimeWithTimeZone,
 }

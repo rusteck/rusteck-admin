@@ -1,7 +1,9 @@
 import { lazy, Suspense, useMemo, type ComponentType, type LazyExoticComponent } from 'react'
-import { Navigate, useLocation } from 'react-router'
+import { Link, Navigate, useLocation } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { fmt, menuTitle, useT } from '@/i18n'
 import { Skeleton } from '@/components/ui/skeleton'
-import { flattenMenus, useMyMenus } from '@/lib/queries'
+import { flattenMenus, isPage, menuHref, useMe, useMyMenus } from '@/lib/queries'
 
 const modules = import.meta.glob<{ default: ComponentType }>('../pages/**/*.tsx')
 const cache = new Map<string, LazyExoticComponent<ComponentType>>()
@@ -27,26 +29,42 @@ function Loading() {
   )
 }
 
-function Message({ title, text }: { title: string; text: string }) {
+function Message({ code, title, text }: { code: string; title: string; text: string }) {
+  const t = useT()
   return (
-    <div className="flex flex-col items-center justify-center gap-2 py-24 text-center">
-      <p className="text-4xl font-semibold">{title}</p>
-      <p className="text-muted-foreground">{text}</p>
+    <div className="flex flex-col items-center justify-center gap-3 py-24 text-center">
+      <p className="bg-gradient-to-b from-foreground to-foreground/30 bg-clip-text text-7xl font-bold tracking-tighter text-transparent">{code}</p>
+      <p className="text-lg font-semibold">{title}</p>
+      <p className="max-w-sm text-muted-foreground">{text}</p>
+      <Button className="mt-2" render={<Link to="/" />}>{t.layout.backHome}</Button>
     </div>
   )
 }
 
-export function DynamicPage() {
-  const { pathname } = useLocation()
+/** The page for `path` (default: the current URL), resolved against the user's menus. */
+export function DynamicPage({ path }: { path?: string }) {
+  const t = useT()
+  const { pathname: current } = useLocation()
+  const pathname = path ?? current
   const { data: menus, isLoading } = useMyMenus()
   const menu = useMemo(
-    () => flattenMenus(menus ?? []).find((m) => m.path === pathname && m.component),
+    () => flattenMenus(menus ?? []).find((m) => m.path === pathname && isPage(m)),
     [menus, pathname],
   )
   if (isLoading) return <Loading />
-  if (!menu?.component) return <Message title="404" text="This page does not exist or you have no access to it." />
+  if (menu?.link && menu.embed) {
+    return (
+      <iframe
+        src={menu.link}
+        title={menuTitle(t, menu.title)}
+        className="h-[calc(100svh-10rem)] w-full rounded-lg border bg-background"
+        referrerPolicy="no-referrer"
+      />
+    )
+  }
+  if (!menu?.component) return <Message code="404" title={t.layout.notFound} text={t.layout.notFoundText} />
   const Page = pageFor(menu.component)
-  if (!Page) return <Message title="Missing page" text={`src/pages/${menu.component}.tsx was not found.`} />
+  if (!Page) return <Message code="500" title={t.layout.missingPage} text={fmt(t.layout.missingPageText, { file: `src/pages/${menu.component}.tsx` })} />
   return (
     <Suspense fallback={<Loading />}>
       <Page />
@@ -56,8 +74,12 @@ export function DynamicPage() {
 
 /** `/` goes to the first page the user can see. */
 export function HomeRedirect() {
+  const t = useT()
   const { data: menus, isLoading } = useMyMenus()
-  if (isLoading) return <Loading />
-  const first = flattenMenus(menus ?? []).find((m) => m.component && !m.hidden)
-  return first ? <Navigate to={first.path} replace /> : <Message title="No access" text="Your roles grant no pages." />
+  const { data: me, isLoading: meLoading } = useMe()
+  if (isLoading || meLoading) return <Loading />
+  const pages = flattenMenus(menus ?? []).filter(isPage)
+  // The active role's home page when the user can open it, else the first page in the sidebar.
+  const first = pages.find((m) => m.path === me?.home) ?? pages.find((m) => !m.hidden)
+  return first ? <Navigate to={menuHref(first)} replace /> : <Message code="403" title={t.layout.noAccess} text={t.layout.noAccessText} />
 }
