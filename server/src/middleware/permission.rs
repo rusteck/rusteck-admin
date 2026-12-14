@@ -3,14 +3,9 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 
 use super::CurrentUser;
-use crate::{
-    entity::{api, role_api},
-    error::AppError,
-    state::AppState,
-};
+use crate::{error::AppError, state::AppState};
 
 /// Allows the request only if one of the caller's roles is granted this route
 /// (matched by route template + method, e.g. `PUT /api/users/{id}`).
@@ -21,24 +16,19 @@ pub async fn require_permission(State(state): State<AppState>, req: Request, nex
         return Ok(next.run(req).await);
     }
     let path = req.extensions().get::<MatchedPath>().map(|p| p.as_str()).unwrap_or(req.uri().path());
-    let api = api::Entity::find()
-        .filter(api::Column::Path.eq(path))
-        .filter(api::Column::Method.eq(req.method().as_str()))
-        .one(&state.db)
-        .await?;
-    let granted = match (api, user.role_ids.is_empty()) {
-        (Some(api), false) => {
-            role_api::Entity::find()
-                .filter(role_api::Column::ApiId.eq(api.id))
-                .filter(role_api::Column::RoleId.is_in(user.role_ids.clone()))
-                .count(&state.db)
-                .await?
-                > 0
-        }
-        _ => false,
-    };
-    if !granted {
+    if !state.cache.perm_index(&state.db).await?.allows(&user.role_ids, req.method().as_str(), path) {
         return Err(AppError::Forbidden(format!("no permission for {} {path}", req.method())));
     }
     Ok(next.run(req).await)
+}
+
+/// After a successful write, drops cached users and permissions: whatever it changed applies to
+/// the next request.
+pub async fn invalidate_on_write(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let write = !req.method().is_safe();
+    let response = next.run(req).await;
+    if write && response.status().is_success() {
+        state.cache.invalidate();
+    }
+    response
 }

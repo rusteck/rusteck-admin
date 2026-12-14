@@ -4,10 +4,19 @@
 
 pub mod apis;
 pub mod auth;
+pub mod codegen;
 pub mod dashboard;
+pub mod dicts;
+pub mod files;
+pub mod jobs;
+pub mod login_logs;
 pub mod logs;
 pub mod menus;
+pub mod params;
+pub mod plugins;
 pub mod roles;
+pub mod setup;
+pub mod system;
 pub mod users;
 
 use axum::middleware::from_fn_with_state;
@@ -19,7 +28,11 @@ use utoipa::{
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::{
-    middleware::{auth::require_auth, oplog, permission::require_permission},
+    middleware::{
+        auth::require_auth,
+        oplog,
+        permission::{invalidate_on_write, require_permission},
+    },
     state::{AppState, RouteInfo},
 };
 
@@ -44,11 +57,19 @@ impl Modify for BearerAuth {
 
 /// Builds the `/api` router and the OpenAPI document, and lists the protected routes.
 pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::OpenApi) {
-    let public = auth::public_routes();
+    let public = auth::public_routes().merge(params::public_routes()).merge(setup::public_routes());
 
-    let session = OpenApiRouter::new()
-        .merge(auth::session_routes())
+    let mut session = OpenApiRouter::new().merge(auth::session_routes());
+    let mut plugin_routes = OpenApiRouter::new();
+    for plugin in state.plugins.iter() {
+        session = session.merge(plugin.session_routes());
+        plugin_routes = plugin_routes.merge(plugin.routes());
+    }
+    let session = session
         .merge(dashboard::routes())
+        .merge(dicts::session_routes())
+        .merge(files::session_routes(state))
+        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
@@ -57,11 +78,21 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(roles::routes())
         .merge(menus::routes())
         .merge(apis::routes())
-        .merge(logs::routes());
+        .merge(logs::routes())
+        .merge(login_logs::routes())
+        .merge(dicts::routes())
+        .merge(params::routes())
+        .merge(files::routes(state))
+        .merge(jobs::routes())
+        .merge(plugins::routes())
+        .merge(codegen::routes())
+        .merge(plugin_routes)
+        .merge(system::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));
     let _ = state.protected_routes.set(protected_routes);
     // Layers run bottom-up: auth, then operation log, then the permission check.
     let protected = protected
+        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), require_permission))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), require_auth));

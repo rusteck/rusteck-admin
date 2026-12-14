@@ -14,6 +14,11 @@ pub struct Model {
     pub phone: Option<String>,
     pub avatar: Option<String>,
     pub enabled: bool,
+    /// Bumped to end every session of this user (password change, single login).
+    #[sea_orm(default_value = 0)]
+    pub token_version: i32,
+    /// The role a user with several roles is acting as; `None` acts with all of them.
+    pub active_role_id: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

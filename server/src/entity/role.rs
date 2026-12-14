@@ -10,6 +10,13 @@ pub struct Model {
     #[sea_orm(unique)]
     pub code: String,
     pub description: Option<String>,
+    /// Whose records the role sees in lists: `all`, `roles` (users holding the roles in
+    /// `sys_role_data_roles`, plus oneself) or `self`.
+    #[sea_orm(default_value = "all")]
+    pub data_scope: String,
+    /// Page opened after sign-in while this role is active.
+    #[sea_orm(default_value = "/dashboard")]
+    pub home_path: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

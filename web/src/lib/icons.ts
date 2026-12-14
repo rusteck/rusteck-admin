@@ -1,13 +1,13 @@
 import { createElement } from 'react'
 import {
-  Box, ChartBar, Circle, Database, FileText, Folder, House, KeyRound, LayoutDashboard, ListTree, Lock,
+  Activity, BookA, BookOpen, Code, ExternalLink, FolderOpen, LogIn, Megaphone, Puzzle, SlidersHorizontal, Timer, Box, ChartBar, Circle, Cpu, Gauge, HardDrive, Server, Database, FileText, Folder, House, KeyRound, LayoutDashboard, ListTree, Lock,
   type LucideIcon, Mail, Package, ScrollText, Settings, ShieldCheck, ShoppingCart, Users, UserRound, Webhook, Wrench,
 } from 'lucide-react'
 
 /** Icons offered for menus. Add here to make a new one selectable. */
 export const ICONS: Record<string, LucideIcon> = {
   LayoutDashboard, House, Settings, Users, UserRound, ShieldCheck, ListTree, Webhook, ScrollText, KeyRound, Lock,
-  Folder, FileText, Database, Box, Package, ChartBar, Mail, ShoppingCart, Wrench,
+  Folder, FileText, Database, Box, Package, ChartBar, Mail, ShoppingCart, Wrench, Gauge, Activity, Cpu, Server, HardDrive, LogIn, BookA, SlidersHorizontal, FolderOpen, BookOpen, ExternalLink, Timer, Megaphone, Puzzle, Code,
 }
 
 export function menuIcon(name: string | null | undefined): LucideIcon {

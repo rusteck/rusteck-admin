@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use super::PageData;
+use super::{IdsBody, PageData};
 use crate::{
     entity::{api, role_api},
     error::{ApiResult, AppError, ok, ok_empty},
@@ -22,7 +22,7 @@ use crate::{
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
-        .routes(routes!(list_apis, create_api))
+        .routes(routes!(list_apis, create_api, delete_apis))
         .routes(routes!(update_api, delete_api))
         .routes(routes!(api_groups))
         .routes(routes!(sync_apis))
@@ -177,6 +177,20 @@ async fn delete_api(State(state): State<AppState>, Path(id): Path<i64>) -> ApiRe
     }
     txn.commit().await?;
     ok_empty()
+}
+
+/// Delete APIs
+#[utoipa::path(delete, path = "/apis", tag = "apis", request_body = IdsBody, security(("bearer" = [])),
+    responses((status = 200, body = u64)))]
+async fn delete_apis(State(state): State<AppState>, Json(body): Json<IdsBody>) -> ApiResult<u64> {
+    if body.ids.is_empty() {
+        return Err(AppError::bad_request("no ids given"));
+    }
+    let txn = state.db.begin().await?;
+    role_api::Entity::delete_many().filter(role_api::Column::ApiId.is_in(body.ids.clone())).exec(&txn).await?;
+    let res = api::Entity::delete_many().filter(api::Column::Id.is_in(body.ids)).exec(&txn).await?;
+    txn.commit().await?;
+    ok(res.rows_affected)
 }
 
 #[derive(Serialize, ToSchema)]

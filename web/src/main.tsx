@@ -5,7 +5,9 @@ import { RouterProvider } from 'react-router'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ApiError } from '@/lib/api'
+import { useLocale } from '@/i18n'
 import { router } from '@/router'
+import '@/stores/settings'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -16,6 +18,11 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+// Keep <html lang> in step with the UI language.
+const syncLang = () => (document.documentElement.lang = useLocale.getState().locale)
+syncLang()
+useLocale.subscribe(syncLang)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
