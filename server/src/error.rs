@@ -1,0 +1,74 @@
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use sea_orm::DbErr;
+use serde::Serialize;
+use utoipa::ToSchema;
+
+/// Envelope for every JSON response: `code` is 0 on success, otherwise the HTTP status.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ApiResponse<T> {
+    pub code: u16,
+    pub msg: String,
+    pub data: Option<T>,
+}
+
+pub type ApiResult<T> = Result<Json<ApiResponse<T>>, AppError>;
+
+pub fn ok<T>(data: T) -> ApiResult<T> {
+    Ok(Json(ApiResponse { code: 0, msg: "ok".into(), data: Some(data) }))
+}
+
+pub fn ok_empty() -> ApiResult<()> {
+    Ok(Json(ApiResponse { code: 0, msg: "ok".into(), data: None }))
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("{0}")]
+    BadRequest(String),
+    #[error("not logged in or session expired")]
+    Unauthorized,
+    #[error("{0}")]
+    Forbidden(String),
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Conflict(String),
+    #[error(transparent)]
+    Db(#[from] DbErr),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+}
+
+impl AppError {
+    pub fn bad_request(msg: impl Into<String>) -> Self {
+        Self::BadRequest(msg.into())
+    }
+    pub fn not_found(what: &str) -> Self {
+        Self::NotFound(format!("{what} not found"))
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::Db(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let msg = if status.is_server_error() {
+            tracing::error!(error = ?self, "request failed");
+            "internal server error".to_string()
+        } else {
+            self.to_string()
+        };
+        let body: ApiResponse<()> = ApiResponse { code: status.as_u16(), msg, data: None };
+        (status, Json(body)).into_response()
+    }
+}
