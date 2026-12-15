@@ -12,6 +12,7 @@ use crate::{
     entity::{jwt_blacklist, login_log, menu, role, role_menu, user},
     error::{ApiResult, AppError, ok, ok_empty},
     middleware::CurrentUser,
+    security::LoginFailures,
     state::AppState,
 };
 
@@ -74,15 +75,27 @@ async fn log_login(
 async fn login(State(state): State<AppState>, client: ClientInfo, Json(req): Json<LoginReq>) -> ApiResult<LoginResp> {
     let username = req.username.trim().to_owned();
     let key = username.to_lowercase();
-    let failures = state.cache.login_failures.get(&key).unwrap_or(0);
+    let sec = state.security();
+    let now = Utc::now().timestamp();
+    let failures_key = format!("login-failures:{key}");
+    let window = i64::try_from(sec.lockout.as_secs()).unwrap_or(i64::MAX);
+    let LoginFailures { count: failures, since } = state
+        .kv
+        .get::<LoginFailures>(&failures_key)
+        .await?
+        .filter(|f| now - f.since < window)
+        .unwrap_or(LoginFailures { count: 0, since: now });
     let found = user::Entity::find().filter(user::Column::Username.eq(&username)).one(&state.db).await?;
     let user_id = found.as_ref().map(|u| u.id);
 
     let result = check_login(&state, &req, found, failures).await;
     match &result {
-        Ok(_) => state.cache.login_failures.invalidate(&key),
+        Ok(_) => state.kv.delete(&failures_key).await?,
         // Captcha and lockout answers are not password guesses; don't count them.
-        Err(AppError::BadRequest(_)) => state.cache.login_failures.insert(key, failures + 1),
+        Err(AppError::BadRequest(_)) => {
+            let next = LoginFailures { count: failures + 1, since };
+            state.kv.set(&failures_key, &next, std::time::Duration::from_secs(24 * 3600)).await?;
+        }
         Err(_) => {}
     }
     log_login(&state, &client, &username, user_id, result.as_ref().err()).await;
@@ -95,7 +108,7 @@ async fn check_login(
     found: Option<user::Model>,
     failures: u32,
 ) -> Result<LoginResp, AppError> {
-    let sec = &state.security;
+    let sec = state.security();
     if sec.max_login_failures > 0 && failures >= sec.max_login_failures {
         return Err(AppError::TooManyRequests(format!(
             "too many failed logins; try again in {} minutes",
@@ -103,7 +116,10 @@ async fn check_login(
         )));
     }
     if sec.captcha_after_failures.is_some_and(|after| failures >= after) {
-        let expected = req.captcha_id.as_deref().and_then(|id| state.cache.captchas.remove(id));
+        let expected = match req.captcha_id.as_deref() {
+            Some(id) => state.kv.take::<String>(&format!("captcha:{id}")).await?,
+            None => None,
+        };
         match (expected, req.captcha.as_deref()) {
             (Some(expected), Some(given)) if expected.eq_ignore_ascii_case(given.trim()) => {}
             (_, None) => return Err(AppError::CaptchaRequired("captcha required".into())),
@@ -117,6 +133,9 @@ async fn check_login(
     }
     if !user.enabled {
         return Err(AppError::Forbidden("account is disabled".into()));
+    }
+    if let (Some(why), _) = crate::tenant::standing(&state.db, user.tenant_id).await? {
+        return Err(AppError::Forbidden(why.into()));
     }
     let mut version = user.token_version;
     if sec.single_login {
@@ -144,12 +163,16 @@ async fn captcha(State(state): State<AppState>) -> ApiResult<Captcha> {
         Captcha as Image,
         filters::{Noise, Wave},
     };
-    let mut c = Image::new();
-    c.add_chars(4).apply_filter(Noise::new(0.3)).apply_filter(Wave::new(2.0, 16.0)).view(160, 56);
-    let answer = c.chars_as_string();
-    let image = c.as_base64().ok_or_else(|| AppError::Internal(anyhow::anyhow!("captcha encoding failed")))?;
+    // Drawn before the first await: the image isn't Send.
+    let (answer, image) = {
+        let mut c = Image::new();
+        c.add_chars(4).apply_filter(Noise::new(0.3)).apply_filter(Wave::new(2.0, 16.0)).view(160, 56);
+        let answer = c.chars_as_string();
+        let image = c.as_base64().ok_or_else(|| AppError::Internal(anyhow::anyhow!("captcha encoding failed")))?;
+        (answer, image)
+    };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    state.cache.captchas.insert(id.clone(), answer);
+    state.kv.set(&format!("captcha:{id}"), &answer, std::time::Duration::from_secs(300)).await?;
     ok(Captcha { id, image: format!("data:image/png;base64,{image}") })
 }
 
@@ -157,12 +180,20 @@ async fn captcha(State(state): State<AppState>) -> ApiResult<Captcha> {
 pub struct LoginOptions {
     /// Show a captcha on the first attempt already.
     pub captcha_always: bool,
+    /// Mail is set up, so "forgot password" works.
+    pub password_reset: bool,
+    /// A public demo (`DEMO_MODE`): show the demo accounts.
+    pub demo: bool,
 }
 
 /// What the login form should show
 #[utoipa::path(get, path = "/auth/options", tag = "auth", responses((status = 200, body = LoginOptions)))]
 async fn login_options(State(state): State<AppState>) -> ApiResult<LoginOptions> {
-    ok(LoginOptions { captcha_always: state.security.captcha_after_failures == Some(0) })
+    ok(LoginOptions {
+        captcha_always: state.security().captcha_after_failures == Some(0),
+        password_reset: state.mailer.is_some(),
+        demo: state.demo,
+    })
 }
 
 /// Log out: ends this token
@@ -213,6 +244,10 @@ pub struct Me {
     /// Page to open after sign-in.
     pub home: String,
     pub is_admin: bool,
+    /// 0 for the platform.
+    pub tenant_id: i64,
+    /// The tenant's name, for a tenant's users.
+    pub tenant_name: Option<String>,
     /// Button codes granted through the user's roles. Admins hold every code and get them all.
     pub permissions: Vec<String>,
 }
@@ -246,7 +281,13 @@ async fn me(State(state): State<AppState>, current: CurrentUser) -> ApiResult<Me
         buttons = buttons.filter(menu::Column::Id.is_in(granted));
     }
     let permissions = buttons.all(&state.db).await?.into_iter().filter_map(|m| m.permission).collect();
+    let tenant_name = match crate::tenant::scope(&current) {
+        Some(t) => crate::entity::tenant::Entity::find_by_id(t).one(&state.db).await?.map(|t| t.name),
+        None => None,
+    };
     ok(Me {
+        tenant_id: current.tenant_id,
+        tenant_name,
         id: u.id,
         username: u.username,
         nickname: u.nickname,
@@ -308,6 +349,10 @@ async fn change_password(
     current: CurrentUser,
     Json(req): Json<ChangePasswordReq>,
 ) -> ApiResult<()> {
+    // A leaked API token must not be able to take the account over.
+    if current.via_api_token() {
+        return Err(AppError::Forbidden("API tokens cannot change the password".into()));
+    }
     if req.new_password.len() < 6 {
         return Err(AppError::bad_request("password must be at least 6 characters"));
     }

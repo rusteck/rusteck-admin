@@ -4,6 +4,8 @@ import { DynamicPage, HomeRedirect } from '@/components/dynamic-page'
 import { ErrorPage } from '@/components/error-page'
 import { LoginPage } from '@/views/login'
 import { SetupPage } from '@/views/setup'
+import { ForgotPage } from '@/views/forgot'
+import { FormFillPage } from '@/views/form-fill'
 import { useAuth } from '@/stores/auth'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -16,6 +18,7 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 export const router = createBrowserRouter([
   { path: '/login', element: <LoginPage />, errorElement: <ErrorPage /> },
   { path: '/setup', element: <SetupPage />, errorElement: <ErrorPage /> },
+  { path: '/forgot', element: <ForgotPage />, errorElement: <ErrorPage /> },
   {
     path: '/',
     element: (
@@ -30,6 +33,8 @@ export const router = createBrowserRouter([
         errorElement: <ErrorPage />,
         children: [
           { index: true, element: <HomeRedirect /> },
+          // Forms from the form designer: any signed-in user may fill one in.
+          { path: 'f/:key', element: <FormFillPage /> },
           { path: '*', element: <DynamicPage /> },
         ],
       },

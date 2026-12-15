@@ -69,7 +69,7 @@ function ActivityCard({ activity, days, setDays, loading }: { activity?: Activit
         {loading && !activity ? (
           <Skeleton className="h-64 w-full" />
         ) : (
-          <ChartContainer config={config} className="h-64 w-full">
+          <ChartContainer config={config} className="reveal h-64 w-full">
             <BarChart data={data} margin={{ left: -16, right: 4 }} barCategoryGap="28%">
               <CartesianGrid vertical={false} strokeDasharray="0" className="stroke-border/60" />
               <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} minTickGap={16} />
@@ -105,7 +105,7 @@ function RecentCard({ activity, loading }: { activity?: Activity; loading: boole
         {loading && !activity && Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-9 w-full" />)}
         {activity?.recent.length === 0 && <p className="py-10 text-center text-sm text-muted-foreground">{t.dashboard.noRecent}</p>}
         {activity?.recent.map((l) => (
-          <div key={l.id} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60">
+          <div key={l.id} className="reveal flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60">
             <MethodBadge method={l.method} />
             <code className="min-w-0 flex-1 truncate font-mono text-xs" title={l.path}>{l.path}</code>
             <StatusBadge status={l.status} />
@@ -151,7 +151,7 @@ export default function DashboardPage() {
                 <span className="flex size-8 items-center justify-center rounded-md bg-primary/10 text-primary"><Icon className="size-4" /></span>
               </CardHeader>
               <CardContent>
-                {stats ? <p className="text-3xl font-semibold tabular-nums">{stats[key]}</p> : <Skeleton className="h-9 w-16" />}
+                {stats ? <p className="reveal text-3xl font-semibold tabular-nums">{stats[key]}</p> : <Skeleton className="h-9 w-16" />}
               </CardContent>
             </Card>
           )
@@ -186,7 +186,7 @@ export default function DashboardPage() {
             <CardTitle>{t.dashboard.gettingStarted}</CardTitle>
             <CardDescription>{t.dashboard.howAccessWorks}</CardDescription>
             <CardAction>
-              <Button variant="ghost" size="sm" render={<a href="/swagger-ui/" target="_blank" rel="noreferrer" />}>
+              <Button variant="ghost" size="sm" nativeButton={false} render={<a href="/swagger-ui/" target="_blank" rel="noreferrer" />}>
                 Swagger <ArrowRight />
               </Button>
             </CardAction>

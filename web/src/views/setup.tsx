@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Check, Database, Hexagon, KeyRound, Package, Sparkles, Type } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Database, Hexagon, KeyRound, Package, ShieldCheck, Sparkles, Type } from 'lucide-react'
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { Field } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -11,11 +11,12 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useT } from '@/i18n'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
 import { useSetupStatus } from '@/lib/setup'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/stores/auth'
+import { DatabaseSetup } from '@/views/setup-database'
 
 const STEPS = [
   { key: 'welcome', icon: Sparkles },
@@ -38,8 +39,9 @@ export function SetupPage() {
   const queryClient = useQueryClient()
   const setToken = useAuth((x) => x.setToken)
   const { data: status, isLoading } = useSetupStatus()
+  const [params] = useSearchParams()
   const [step, setStep] = useState(0)
-  const [form, setForm] = useState({ site_name: 'rusteck', username: 'admin', nickname: 'Administrator', email: '', password: '', confirm: '', keep_demo: false })
+  const [form, setForm] = useState({ token: params.get('token') ?? '', site_name: 'rusteck', username: 'admin', nickname: 'Administrator', email: '', password: '', confirm: '', keep_demo: false })
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const finish = useMutation({
@@ -54,15 +56,19 @@ export function SetupPage() {
       toast.success(s.done)
       navigate('/', { replace: true })
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      toast.error(errorMessage(e))
+      if (e instanceof ApiError && e.status === 403) setStep(0)
+    },
   })
 
   if (isLoading) return <div className="grid min-h-svh place-items-center"><Skeleton className="h-96 w-full max-w-xl" /></div>
   if (!status?.required) return <Navigate to="/login" replace />
+  if (status.database_required) return <DatabaseSetup token={form.token} tokenRequired={status.token_required} />
 
   const score = strength(form.password)
   const errors: Record<number, string | null> = {
-    0: null,
+    0: status.token_required && !form.token.trim() ? s.tokenRequired : null,
     1: form.site_name.trim() ? null : s.siteRequired,
     2: form.username.trim().length < 3
       ? s.usernameShort
@@ -123,6 +129,14 @@ export function SetupPage() {
                     <span className="font-mono font-medium">v{status.version}</span>
                   </div>
                   <p className="text-xs text-muted-foreground">{s.databaseHint}</p>
+                  {status.token_required && (
+                    <div className="mt-2 grid gap-2">
+                      <Field label={s.token} htmlFor="s-token">
+                        <Input id="s-token" className="font-mono" autoComplete="off" value={form.token} onChange={(e) => set('token', e.target.value)} />
+                      </Field>
+                      <p className="flex gap-1.5 text-xs text-muted-foreground"><ShieldCheck className="mt-px size-3.5 shrink-0" /> {s.tokenHint}</p>
+                    </div>
+                  )}
                 </CardContent>
               </>
             )}

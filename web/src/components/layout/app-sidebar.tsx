@@ -46,7 +46,8 @@ function NavGroup({ node, items, pathname }: { node: MenuNode; items: MenuNode[]
   const t = useT()
   // A manual toggle holds until the user navigates; entering the group re-opens it.
   const [toggled, setToggled] = useState<{ open: boolean; at: string } | null>(null)
-  const active = pathname.startsWith(`${node.path}/`)
+  // By the pages it holds: a group's own path need not prefix them (Users sits under Organization).
+  const active = items.some((c) => !!c.path && (pathname === c.path || pathname.startsWith(`${c.path}/`)))
   const open = active && toggled?.at !== pathname ? true : (toggled?.open ?? active)
   const title = menuTitle(t, node.title)
   return (
@@ -98,7 +99,8 @@ export function AppSidebar() {
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarMenu>
+          {/* Remounted once the menus arrive, so they fade in where the placeholders were. */}
+          <SidebarMenu key={isLoading ? 'loading' : 'ready'} className={isLoading ? undefined : 'reveal'}>
             {isLoading && Array.from({ length: 5 }, (_, i) => <SidebarMenuSkeleton key={i} showIcon />)}
             {visible(menus ?? []).map((node) => (
               <NavItem key={node.id} node={node} pathname={pathname} />

@@ -19,10 +19,188 @@ fn js(s: &str) -> String {
     serde_json::to_string(s).expect("strings serialize")
 }
 
+/// The files the generator fills, by name. A checkout can override each one.
+pub const TEMPLATE_NAMES: [&str; 3] = ["entity.rs.tpl", "mod.rs.tpl", "page.tsx.tpl"];
+
+/// Where a checkout keeps its overrides, relative to `CODEGEN_ROOT`.
+pub const OVERRIDE_DIR: &str = "server/codegen-templates";
+
+/// The built-in text of a template.
+pub fn builtin(name: &str) -> Option<&'static str> {
+    match name {
+        "entity.rs.tpl" => Some(ENTITY),
+        "mod.rs.tpl" => Some(MODULE),
+        "page.tsx.tpl" => Some(PAGE),
+        _ => None,
+    }
+}
+
+/// Every `__PLACEHOLDER__` in a template, in order of first use.
+pub fn placeholders(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("__") {
+        let after = &rest[at + 2..];
+        // `__NAME__`: capitals and single underscores, then a closing `__`.
+        let run = after.len() - after.trim_start_matches(|c: char| c.is_ascii_uppercase() || c == '_').len();
+        let candidate = &after[..run];
+        match candidate.strip_suffix("__") {
+            Some(name) if name.starts_with(|c: char| c.is_ascii_uppercase()) && !name.contains("__") => {
+                let token = format!("__{name}__");
+                if !out.contains(&token) {
+                    out.push(token);
+                }
+                rest = &after[run..];
+            }
+            _ => rest = after,
+        }
+    }
+    out
+}
+
+/// Extra templates: `<OVERRIDE_DIR>/extra/<id>.tpl`, each producing one more file.
+pub const EXTRA_DIR: &str = "extra";
+
+/// The line an extra template starts with: `@target <path>`, the file it produces.
+const TARGET: &str = "@target ";
+
+/// Placeholders an extra template (and its target path) may use.
+pub const EXTRA_PLACEHOLDERS: [&str; 9] = [
+    "__NAME__",
+    "__PASCAL__",
+    "__TABLE__",
+    "__TITLE__",
+    "__TITLE_JS__",
+    "__ICON__",
+    "__DESCRIPTION__",
+    "__FIELD_NAMES__",
+    "__FIELDS_JSON__",
+];
+
+/// Where an extra file may go: inside the feature's own folders, so removing it removes the file.
+pub const EXTRA_ROOTS: [&str; 2] = ["server/src/plugins/__NAME__/", "web/src/pages/plugins/__NAME__/"];
+
+/// A template for one more generated file.
+#[derive(Clone, Debug, serde::Serialize, utoipa::ToSchema)]
+pub struct Extra {
+    /// File name without `.tpl`: letters, digits, `-` and `_`.
+    pub id: String,
+    /// Path of the file it produces, relative to the repository root; placeholders allowed.
+    pub target: String,
+    pub content: String,
+}
+
+impl Extra {
+    pub fn valid_id(id: &str) -> bool {
+        !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    /// Why `target` can't be used, if it can't.
+    pub fn check_target(target: &str) -> Result<(), String> {
+        let inside = EXTRA_ROOTS.iter().any(|r| target.starts_with(r) && target.len() > r.len());
+        let clean = target.split('/').all(|c| !c.is_empty() && c != "." && c != "..") && !target.contains('\\');
+        if !inside || !clean {
+            return Err(format!("the target must be a file under {}", EXTRA_ROOTS.join(" or ")));
+        }
+        if [
+            "server/src/plugins/__NAME__/entity.rs",
+            "server/src/plugins/__NAME__/mod.rs",
+            "web/src/pages/plugins/__NAME__/index.tsx",
+        ]
+        .contains(&target)
+        {
+            return Err(format!("{target} is generated from a built-in template; override that one instead"));
+        }
+        Ok(())
+    }
+
+    /// `@target` line, then the body.
+    pub fn to_file(&self) -> String {
+        format!("{TARGET}{}\n{}", self.target, self.content)
+    }
+
+    pub fn parse(id: &str, file: &str) -> Option<Self> {
+        let (first, content) = file.split_once('\n').unwrap_or((file, ""));
+        let target = first.trim().strip_prefix(TARGET.trim())?.trim().to_owned();
+        Some(Self { id: id.to_owned(), target, content: content.to_owned() })
+    }
+
+    /// The checkout's extra templates, sorted by id; unreadable or malformed ones are skipped.
+    pub fn load_all(root: &std::path::Path) -> Vec<Self> {
+        let Ok(entries) = std::fs::read_dir(root.join(OVERRIDE_DIR).join(EXTRA_DIR)) else { return Vec::new() };
+        let mut out: Vec<Self> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let id = name.strip_suffix(".tpl").filter(|id| Self::valid_id(id))?;
+                let extra = Self::parse(id, &std::fs::read_to_string(e.path()).ok()?)?;
+                Self::check_target(&extra.target).ok().map(|_| extra)
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+}
+
+/// The templates a render uses.
+pub struct Templates {
+    pub entity: String,
+    pub module: String,
+    pub page: String,
+    pub extras: Vec<Extra>,
+}
+
+impl Templates {
+    pub fn builtin() -> Self {
+        Self { entity: ENTITY.into(), module: MODULE.into(), page: PAGE.into(), extras: Vec::new() }
+    }
+
+    /// The built-ins with any override found in `root`'s [`OVERRIDE_DIR`], plus its extras.
+    pub fn load(root: Option<&std::path::Path>) -> Self {
+        let read = |name: &str| {
+            root.and_then(|r| std::fs::read_to_string(r.join(OVERRIDE_DIR).join(name)).ok())
+                .unwrap_or_else(|| builtin(name).expect("known template").to_owned())
+        };
+        Self {
+            entity: read("entity.rs.tpl"),
+            module: read("mod.rs.tpl"),
+            page: read("page.tsx.tpl"),
+            extras: root.map(Extra::load_all).unwrap_or_default(),
+        }
+    }
+}
+
+/// Fills an extra template and its target path.
+fn render_extra(spec: &Spec, extra: &Extra) -> GeneratedFile {
+    let pairs = [
+        ("__NAME__", spec.name.clone()),
+        ("__PASCAL__", pascal(&spec.name)),
+        ("__TABLE__", spec.table()),
+        ("__TITLE__", spec.title.trim().to_owned()),
+        ("__TITLE_JS__", js(spec.title.trim())),
+        ("__ICON__", spec.icon.clone()),
+        ("__DESCRIPTION__", spec.description.trim().to_owned()),
+        ("__FIELD_NAMES__", spec.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")),
+        ("__FIELDS_JSON__", serde_json::to_string_pretty(&spec.fields).expect("fields serialize")),
+    ];
+    let mut path = extra.target.clone();
+    let mut content = extra.content.clone();
+    for (key, value) in &pairs {
+        // Names are snake_case, so the path stays inside the feature's folders.
+        if matches!(*key, "__NAME__" | "__PASCAL__" | "__TABLE__") {
+            path = path.replace(key, value);
+        }
+        content = content.replace(key, value);
+    }
+    GeneratedFile { path, content }
+}
+
 fn fill(template: &str, pairs: &[(&str, String)]) -> String {
+    // A custom template may leave a placeholder out; the built-ins use them all.
+    let builtin = [ENTITY, MODULE, PAGE].contains(&template);
     let mut out = template.to_owned();
     for (key, value) in pairs {
-        debug_assert!(out.contains(key), "{key} missing");
+        debug_assert!(!builtin || out.contains(key), "{key} missing");
         out = out.replace(key, value);
     }
     out
@@ -57,6 +235,58 @@ fn dict(f: &FieldSpec) -> Option<&str> {
     f.dict.as_deref().filter(|d| !d.is_empty())
 }
 
+fn relation(f: &FieldSpec) -> Option<&str> {
+    f.relation.as_deref().filter(|r| !r.is_empty())
+}
+
+/// How a field filters the list.
+#[derive(PartialEq)]
+enum FilterKind {
+    /// One value from a select: dictionaries, booleans, relations.
+    Exact,
+    /// Text that contains the value.
+    Contains,
+    /// `<name>_from` / `<name>_to`: numbers and dates.
+    Range,
+}
+
+fn filter_kind(f: &FieldSpec) -> Option<FilterKind> {
+    if !f.filter {
+        return None;
+    }
+    Some(match f.kind {
+        _ if dict(f).is_some() || relation(f).is_some() => FilterKind::Exact,
+        Kind::Bool => FilterKind::Exact,
+        Kind::String | Kind::Text => FilterKind::Contains,
+        _ => FilterKind::Range,
+    })
+}
+
+/// The Rust type a filter parameter is read as.
+fn filter_type(f: &FieldSpec) -> &'static str {
+    match f.kind {
+        Kind::String | Kind::Text => "String",
+        Kind::Int | Kind::BigInt if relation(f).is_some() => "i64",
+        k => rust_type(k),
+    }
+}
+
+/// A record's field as a spreadsheet cell (`r` is the record).
+fn export_cell(f: &FieldSpec) -> String {
+    let n = &f.name;
+    let opt = optional(f);
+    match f.kind {
+        Kind::String | Kind::Text => format!("r.{n}.into()"),
+        Kind::Bool => format!("if r.{n} {{ \"yes\" }} else {{ \"no\" }}.into()"),
+        Kind::Int | Kind::BigInt | Kind::Float if opt => format!("r.{n}.map_or_else(|| \"\".into(), Cell::from)"),
+        Kind::Int | Kind::BigInt | Kind::Float => format!("r.{n}.into()"),
+        Kind::Date if opt => format!("r.{n}.map(|d| d.to_string()).into()"),
+        Kind::Date => format!("r.{n}.to_string().into()"),
+        Kind::DateTime if opt => format!("r.{n}.map(|d| d.format(\"%Y-%m-%d %H:%M:%S\").to_string()).into()"),
+        Kind::DateTime => format!("r.{n}.format(\"%Y-%m-%d %H:%M:%S\").to_string().into()"),
+    }
+}
+
 /// The value to store for a request field.
 fn set_value(f: &FieldSpec) -> String {
     match (is_text(f), optional(f)) {
@@ -66,7 +296,13 @@ fn set_value(f: &FieldSpec) -> String {
     }
 }
 
+/// The files for a spec, from the built-in templates.
 pub fn render(spec: &Spec) -> Vec<GeneratedFile> {
+    render_with(spec, &Templates::builtin())
+}
+
+/// The files for a spec, from `t`.
+pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
     let name = &spec.name;
     let pascal = pascal(name);
     let id = match spec.id_kind {
@@ -82,13 +318,16 @@ pub fn render(spec: &Spec) -> Vec<GeneratedFile> {
         }
         writeln!(entity_fields, "    pub {}: {},", f.name, field_type(f)).unwrap();
     }
+    if spec.tenant {
+        entity_fields.push_str("    #[sea_orm(default_value = 0, indexed)]\n    pub tenant_id: i64,\n");
+    }
     if spec.timestamps {
         entity_fields.push_str("    pub created_at: chrono::DateTime<chrono::FixedOffset>,\n");
         entity_fields.push_str("    pub updated_at: chrono::DateTime<chrono::FixedOffset>,\n");
     }
     let has_float = spec.fields.iter().any(|f| f.kind == Kind::Float);
     let entity = fill(
-        ENTITY,
+        &t.entity,
         &[
             ("__EQ__", if has_float { String::new() } else { " Eq,".into() }),
             ("__TABLE__", spec.table()),
@@ -134,9 +373,58 @@ pub fn render(spec: &Spec) -> Vec<GeneratedFile> {
             "    if let Some(kw) = q.keyword() {{\n        query = query.filter(Condition::any(){conds});\n    }}\n"
         )
     };
+    let mut filter_fields = String::new();
+    let mut filters = String::new();
+    for f in &spec.fields {
+        let Some(kind) = filter_kind(f) else { continue };
+        let (n, col, ty) = (&f.name, pascal_field(&f.name), filter_type(f));
+        match kind {
+            FilterKind::Exact | FilterKind::Contains => {
+                writeln!(filter_fields, "    pub {n}: Option<{ty}>,").unwrap();
+                let (get, op) = if ty == "String" {
+                    (
+                        format!("f.{n}.as_deref().filter(|v| !v.is_empty())"),
+                        if kind == FilterKind::Exact { "eq" } else { "contains" },
+                    )
+                } else {
+                    (format!("f.{n}"), "eq")
+                };
+                writeln!(
+                    filters,
+                    "    if let Some(v) = {get} {{\n        query = query.filter(Column::{col}.{op}(v));\n    }}"
+                )
+                .unwrap();
+            }
+            FilterKind::Range => {
+                writeln!(filter_fields, "    pub {n}_from: Option<{ty}>,\n    pub {n}_to: Option<{ty}>,").unwrap();
+                writeln!(
+                    filters,
+                    "    if let Some(v) = f.{n}_from {{\n        query = query.filter(Column::{col}.gte(v));\n    }}"
+                )
+                .unwrap();
+                writeln!(
+                    filters,
+                    "    if let Some(v) = f.{n}_to {{\n        query = query.filter(Column::{col}.lte(v));\n    }}"
+                )
+                .unwrap();
+            }
+        }
+    }
+    let mut export_cells: String =
+        spec.fields.iter().map(|f| format!("                {},\n", export_cell(f))).collect();
+    let mut export_headers: Vec<String> = spec.fields.iter().map(|f| rs(f.title.trim())).collect();
+    if spec.timestamps {
+        export_cells.push_str("                r.created_at.format(\"%Y-%m-%d %H:%M:%S\").to_string().into(),\n");
+        export_headers.push(rs("Created"));
+    }
+    let label = match spec.label_field() {
+        Some(f) if f.required => format!("r.{}", f.name),
+        Some(f) => format!("r.{}.filter(|s| !s.is_empty()).unwrap_or_else(|| format!(\"#{{}}\", r.id))", f.name),
+        None => "format!(\"#{}\", r.id)".into(),
+    };
     let description = if spec.description.trim().is_empty() { spec.title.trim() } else { spec.description.trim() };
     let module = fill(
-        MODULE,
+        &t.module,
         &[
             ("__TITLE_DOC__", spec.title.trim().replace(['\n', '\r'], " ")),
             ("__CONDITION__", if searchable.is_empty() { String::new() } else { "Condition, ".into() }),
@@ -146,22 +434,106 @@ pub fn render(spec: &Spec) -> Vec<GeneratedFile> {
             ("__DESCRIPTION__", rs(description)),
             ("__REQ_FIELDS__", req_fields),
             ("__VALIDATE__", validate),
-            ("__QUERY_MUT__", if searchable.is_empty() { "let ".into() } else { "let mut ".into() }),
+            (
+                "__QUERY_MUT__",
+                if searchable.is_empty() && filters.is_empty() && !spec.tenant {
+                    "let ".into()
+                } else {
+                    "let mut ".into()
+                },
+            ),
+            ("__Q__", if searchable.is_empty() { "_q".into() } else { "q".into() }),
+            ("__F__", if filters.is_empty() { "_f".into() } else { "f".into() }),
             ("__SEARCH__", search),
+            ("__FILTER_FIELDS__", filter_fields),
+            ("__FILTERS__", filters),
+            ("__EXPORT_CELLS__", export_cells),
+            ("__EXPORT_HEADERS__", export_headers.join(", ")),
+            ("__LABEL__", label),
             ("__NOW__", if spec.timestamps { "    let now = chrono::Utc::now();\n".into() } else { String::new() }),
             ("__CREATE_SETS__", create_sets),
+            ("__CURRENT__", if spec.tenant { "current".into() } else { "_current".into() }),
+            (
+                "__TENANT_FILTER__",
+                if spec.tenant {
+                    "    if let Some(t) = tenant {\n        query = query.filter(Column::TenantId.eq(t));\n    }\n"
+                        .into()
+                } else {
+                    "    let _ = tenant;\n".into()
+                },
+            ),
+            (
+                "__TENANT_SET__",
+                if spec.tenant {
+                    "        tenant_id: Set(crate::tenant::for_new(&current, None)),\n".into()
+                } else {
+                    String::new()
+                },
+            ),
+            (
+                "__TENANT_CHECK__",
+                if spec.tenant {
+                    "    crate::tenant::ensure_own(&current, found.tenant_id, \"record\")?;\n".into()
+                } else {
+                    String::new()
+                },
+            ),
+            (
+                "__TENANT_DELETE__",
+                if spec.tenant {
+                    "    let doomed = match crate::tenant::scope(&current) {\n        Some(t) => doomed.filter(Column::TenantId.eq(t)),\n        None => doomed,\n    };\n".into()
+                } else {
+                    String::new()
+                },
+            ),
+            (
+                "__TENANT_MIGRATE__",
+                if spec.tenant {
+                    format!("        super::add_tenant_column(db, \"{}\").await?;\n", spec.table())
+                } else {
+                    String::new()
+                },
+            ),
             ("__UPDATE_SETS__", update_sets),
             ("__ID__", id.into()),
             ("__ID_INTO__", if spec.id_kind == IdKind::Int { ".into()".into() } else { String::new() }),
             ("__NAME__", name.clone()),
+            (
+                "__DB__",
+                match spec.alias() {
+                    Some(alias) => format!("state.db_for({})", rs(alias)),
+                    None => "&state.db".into(),
+                },
+            ),
+            (
+                "__DATABASE_FN__",
+                match spec.alias() {
+                    Some(alias) => format!(
+                        "\n    fn database(&self) -> Option<&'static str> {{\n        Some({})\n    }}\n",
+                        rs(alias)
+                    ),
+                    None => String::new(),
+                },
+            ),
         ],
     );
 
-    vec![
+    let mut files = vec![
         GeneratedFile { path: format!("server/src/plugins/{name}/mod.rs"), content: module },
         GeneratedFile { path: format!("server/src/plugins/{name}/entity.rs"), content: entity },
-        GeneratedFile { path: format!("web/src/pages/plugins/{name}/index.tsx"), content: page(spec, &pascal) },
-    ]
+        GeneratedFile {
+            path: format!("web/src/pages/plugins/{name}/index.tsx"),
+            content: page(spec, &pascal, &t.page),
+        },
+    ];
+    for extra in &t.extras {
+        let file = render_extra(spec, extra);
+        // Two extras aimed at one file: the first (by id) wins.
+        if !files.iter().any(|f| f.path == file.path) {
+            files.push(file);
+        }
+    }
+    files
 }
 
 /// SeaORM's `Column` variant for a field.
@@ -181,24 +553,51 @@ fn is_number(f: &FieldSpec) -> bool {
     matches!(f.kind, Kind::Int | Kind::BigInt | Kind::Float)
 }
 
-fn page(spec: &Spec, pascal: &str) -> String {
+fn page(spec: &Spec, pascal: &str, template: &str) -> String {
     let fields = &spec.fields;
     let any = |p: &dyn Fn(&FieldSpec) -> bool| fields.iter().any(p);
     let has_dict_form = any(&|f| dict(f).is_some());
     let has_dict_list = any(&|f| dict(f).is_some() && f.in_list);
     let has_bool = any(&|f| f.kind == Kind::Bool);
     let has_bool_list = any(&|f| f.kind == Kind::Bool && f.in_list);
-    let has_input = any(&|f| f.kind != Kind::Bool && f.kind != Kind::Text && dict(f).is_none());
+    let has_input =
+        any(&|f| f.kind != Kind::Bool && f.kind != Kind::Text && dict(f).is_none() && relation(f).is_none());
     let has_text = any(&|f| f.kind == Kind::Text);
     let has_datetime = any(&|f| f.kind == Kind::DateTime);
     let searchable = any(&|f| f.searchable);
 
-    let mut icons = vec!["Pencil", "Plus", "Trash2"];
+    let mut icons = vec!["Download", "Pencil", "Plus", "Trash2"];
     if has_bool_list {
         icons.extend(["Check", "Minus"]);
     }
     icons.sort_unstable();
     let mut imports = String::new();
+    let filtered: Vec<(&FieldSpec, FilterKind)> =
+        fields.iter().filter_map(|f| filter_kind(f).map(|k| (f, k))).collect();
+    let mut widgets: Vec<&str> = Vec::new();
+    for (f, k) in &filtered {
+        widgets.push(match k {
+            FilterKind::Exact if dict(f).is_some() => "DictFilter",
+            FilterKind::Exact if relation(f).is_some() => "RelationFilter",
+            FilterKind::Exact => "BoolFilter",
+            FilterKind::Contains => "TextFilter",
+            FilterKind::Range => "RangeFilter",
+        });
+    }
+    if any(&|f| relation(f).is_some()) {
+        widgets.push("RelationSelect");
+    }
+    if any(&|f| relation(f).is_some() && f.in_list) {
+        widgets.push("RelationLabel");
+    }
+    if usize::from(searchable) + filtered.len() > 3 {
+        widgets.push("MoreFilters");
+    }
+    widgets.sort_unstable();
+    widgets.dedup();
+    if !widgets.is_empty() {
+        writeln!(imports, "import {{ {} }} from '@/components/record-filters'", widgets.join(", ")).unwrap();
+    }
     if searchable {
         imports.push_str("import { SearchInput } from '@/components/search-input'\n");
     }
@@ -218,6 +617,9 @@ fn page(spec: &Spec, pascal: &str) -> String {
         (true, true) => lib_imports.push_str("import { DictSelect, DictTag } from '@/lib/dict'\n"),
         (true, false) => lib_imports.push_str("import { DictSelect } from '@/lib/dict'\n"),
         _ => {}
+    }
+    if !filtered.is_empty() {
+        lib_imports.push_str("import { filterParams } from '@/lib/record-filters'\n");
     }
 
     let mut ts_fields = String::new();
@@ -261,6 +663,10 @@ fn page(spec: &Spec, pascal: &str) -> String {
                 "<DictSelect code={} value={{form.value.{n}}} onChange={{(v) => form.set('{n}', v)}} className=\"w-full\" />",
                 js(dict(f).unwrap())
             ),
+            _ if relation(f).is_some() => format!(
+                "<RelationSelect id=\"{id}\" source={} value={{form.value.{n}}} onChange={{(v) => form.set('{n}', v)}}{required} />",
+                js(&format!("/plugins/{}/options", relation(f).unwrap()))
+            ),
             Kind::Date => format!("<Input id=\"{id}\" type=\"date\" value={{form.value.{n}}} {on_change}{required} />"),
             Kind::DateTime => {
                 format!("<Input id=\"{id}\" type=\"datetime-local\" value={{form.value.{n}}} {on_change}{required} />")
@@ -293,6 +699,10 @@ fn page(spec: &Spec, pascal: &str) -> String {
         let dash = "<span className=\"text-muted-foreground\">–</span>";
         let cell = match f.kind {
             _ if dict(f).is_some() => format!("<DictTag code={} value={{r.{n}}} />", js(dict(f).unwrap())),
+            _ if relation(f).is_some() => format!(
+                "<RelationLabel source={} value={{r.{n}}} />",
+                js(&format!("/plugins/{}/options", relation(f).unwrap()))
+            ),
             Kind::Bool => format!(
                 "(r.{n} ? <Check className=\"size-4 text-emerald-600\" /> : <Minus className=\"size-4 text-muted-foreground\" />)"
             ),
@@ -320,14 +730,67 @@ fn page(spec: &Spec, pascal: &str) -> String {
     } else {
         ""
     };
-    let filters = if searchable {
-        "            filters={<SearchInput value={keyword} onChange={(k) => { paging.reset(); setKeyword(k) }} placeholder={t.common.search} />}\n"
+    // (control, the filter keys it sets)
+    let mut controls: Vec<(String, Vec<String>)> = Vec::new();
+    if searchable {
+        controls.push((
+            "<SearchInput value={keyword} onChange={(k) => { paging.reset(); setKeyword(k) }} placeholder={t.common.search} />".to_owned(),
+            Vec::new(),
+        ));
+    }
+    for (f, k) in &filtered {
+        let (n, label) = (&f.name, js(f.title.trim()));
+        let one = format!("label={{{label}}} value={{filter('{n}')}} onChange={{(v) => setFilter({{ {n}: v }})}}");
+        let keys = if *k == FilterKind::Range { vec![format!("{n}_from"), format!("{n}_to")] } else { vec![n.clone()] };
+        let control = match k {
+            FilterKind::Exact if dict(f).is_some() => format!("<DictFilter code={} {one} />", js(dict(f).unwrap())),
+            FilterKind::Exact if relation(f).is_some() => {
+                format!("<RelationFilter source={} {one} />", js(&format!("/plugins/{}/options", relation(f).unwrap())))
+            }
+            FilterKind::Exact => format!("<BoolFilter {one} />"),
+            FilterKind::Contains => format!("<TextFilter {one} />"),
+            FilterKind::Range => format!(
+                "<RangeFilter type=\"{}\" label={{{label}}} from={{filter('{n}_from')}} to={{filter('{n}_to')}} onChange={{(a, b) => setFilter({{ {n}_from: a, {n}_to: b }})}} />",
+                if is_number(f) { "number" } else { "date" }
+            ),
+        };
+        controls.push((control, keys));
+    }
+    // Up to three controls sit in the toolbar; past that, two do and the rest go behind a button.
+    let (inline, more) = if controls.len() > 3 { controls.split_at(2) } else { controls.split_at(controls.len()) };
+    let mut items: Vec<String> = inline.iter().map(|(c, _)| c.clone()).collect();
+    if !more.is_empty() {
+        let keys: Vec<String> = more.iter().flat_map(|(_, k)| k.iter().map(|k| js(k))).collect();
+        let clear: Vec<String> = more.iter().flat_map(|(_, k)| k.iter().map(|k| format!("{k}: ''"))).collect();
+        let inner: String = more.iter().map(|(c, _)| format!("                  {c}\n")).collect();
+        items.push(format!(
+            "<MoreFilters filters={{filters}} keys={{[{}]}} onClear={{() => setFilter({{ {} }})}}>\n{inner}                </MoreFilters>",
+            keys.join(", "),
+            clear.join(", ")
+        ));
+    }
+    let filters = match items.len() {
+        0 => String::new(),
+        1 => format!("            filters={{{}}}\n", items[0]),
+        _ => format!(
+            "            filters={{\n              <>\n{}              </>\n            }}\n",
+            items.iter().map(|c| format!("                {c}\n")).collect::<String>()
+        ),
+    };
+    let datetime_filters: Vec<String> =
+        filtered.iter().filter(|(f, _)| f.kind == Kind::DateTime).map(|(f, _)| js(&f.name)).collect();
+    let filter_state = if filtered.is_empty() {
+        "  const params = { keyword }\n".to_owned()
     } else {
-        ""
+        let dt =
+            if datetime_filters.is_empty() { String::new() } else { format!(", [{}]", datetime_filters.join(", ")) };
+        format!(
+            "  const [filters, setFilters] = useState<Record<string, string>>({{}})\n  const filter = (k: string) => filters[k] ?? ''\n  const setFilter = (patch: Record<string, string>) => {{\n    paging.reset()\n    setFilters((f) => ({{ ...f, ...patch }}))\n  }}\n  const params = {{ keyword, ...filterParams(filters{dt}) }}\n"
+        )
     };
     let uses_format_time = has_datetime || spec.timestamps;
     let page = fill(
-        PAGE,
+        template,
         &[
             ("__ICONS__", icons.join(", ")),
             ("__IMPORTS__", imports),
@@ -346,7 +809,9 @@ fn page(spec: &Spec, pascal: &str) -> String {
                     format!(" description={{{}}}", js(spec.description.trim()))
                 },
             ),
-            ("__FILTERS__", filters.into()),
+            ("__FILTERS__", filters),
+            ("__FILTER_STATE__", filter_state),
+            ("__TABLE__", spec.table()),
             ("__PASCAL__", pascal.into()),
             ("__NAME__", spec.name.clone()),
         ],
@@ -357,5 +822,44 @@ fn page(spec: &Spec, pascal: &str) -> String {
         page
     } else {
         page.replace("import { errorMessage, formatTime } from", "import { errorMessage } from")
+    }
+}
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+
+    #[test]
+    fn extra_templates_add_files_inside_the_feature() {
+        let extra = Extra::parse(
+            "api",
+            "@target web/src/pages/plugins/__NAME__/api.ts\nexport const T = __TITLE_JS__ // __FIELD_NAMES__\n",
+        )
+        .unwrap();
+        assert_eq!(extra.target, "web/src/pages/plugins/__NAME__/api.ts");
+        assert!(Extra::check_target(&extra.target).is_ok());
+        for bad in [
+            "web/src/main.tsx",
+            "server/src/plugins/__NAME__/../../lib.rs",
+            "server/src/plugins/__NAME__/mod.rs",
+            "web/src/pages/plugins/__NAME__/",
+        ] {
+            assert!(Extra::check_target(bad).is_err(), "{bad}");
+        }
+        let spec: Spec = serde_json::from_value(serde_json::json!({
+            "name": "notice", "title": "Notices", "fields": [{"name": "body", "title": "Body", "kind": "text"}]
+        }))
+        .unwrap();
+        let mut t = Templates::builtin();
+        t.extras.push(extra);
+        let files = render_with(&spec, &t);
+        let api = files.iter().find(|f| f.path == "web/src/pages/plugins/notice/api.ts").unwrap();
+        assert_eq!(api.content, "export const T = \"Notices\" // body\n");
+    }
+
+    #[test]
+    fn placeholders_are_found_once_each() {
+        assert_eq!(placeholders("a __X__ b __LONG_NAME__ __X__ __dirname ____"), ["__X__", "__LONG_NAME__"]);
+        assert!(placeholders(ENTITY).contains(&"__ENTITY_FIELDS__".to_owned()));
     }
 }

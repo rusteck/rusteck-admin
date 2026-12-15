@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, Field, PageHeader, useForm } from '@/components/common'
 import { type Column, DataTable, usePaging } from '@/components/data-table'
+import { TemplateExportMenu } from '@/components/template-export-menu'
 __IMPORTS__import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -61,11 +62,11 @@ export default function __PASCAL__Page() {
   const queryClient = useQueryClient()
   const paging = usePaging(20)
   const [keyword, setKeyword] = useState('')
-  const [selected, setSelected] = useState<Set<number | string>>(new Set())
+__FILTER_STATE__  const [selected, setSelected] = useState<Set<number | string>>(new Set())
   const [editing, setEditing] = useState<{ row: Row | null } | null>(null)
   const query = useQuery({
-    queryKey: ['__NAME__', paging.page, paging.pageSize, keyword],
-    queryFn: () => api.get<Page<Row>>(API, { page: paging.page, page_size: paging.pageSize, keyword }),
+    queryKey: ['__NAME__', paging.page, paging.pageSize, params],
+    queryFn: () => api.get<Page<Row>>(API, { page: paging.page, page_size: paging.pageSize, ...params }),
     placeholderData: keepPreviousData,
   })
   const remove = useMutation({
@@ -107,7 +108,17 @@ __COLUMNS__    {
             onRefresh={() => query.refetch()}
             pagination={paging.props(query.data?.total ?? 0)}
             selection={can('plugin:__NAME__:delete') ? { selected, onChange: setSelected } : undefined}
-__FILTERS__            actions={can('plugin:__NAME__:create') && <Button size="sm" onClick={() => setEditing({ row: null })}><Plus /> {t.common.create}</Button>}
+__FILTERS__            actions={
+              <>
+                {can('plugin:__NAME__:export') && (
+                  <Button variant="outline" size="sm" onClick={() => api.download('/plugins/__NAME__/export', params).catch((e) => toast.error(errorMessage(e)))}>
+                    <Download /> {t.common.export}
+                  </Button>
+                )}
+                <TemplateExportMenu table="__TABLE__" query={params} onImported={() => queryClient.invalidateQueries({ queryKey: ['__NAME__'] })} />
+                {can('plugin:__NAME__:create') && <Button size="sm" onClick={() => setEditing({ row: null })}><Plus /> {t.common.create}</Button>}
+              </>
+            }
             batchActions={
               <ConfirmButton
                 title={fmt(t.common.batchDeleteConfirm, { count: selected.size })}

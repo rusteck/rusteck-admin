@@ -6,12 +6,13 @@ use axum::{
     Json,
     extract::{Path, Query, State},
 };
+use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, __CONDITION__DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Set,
+    QueryOrder, QuerySelect, Select, Set,
 };
-use serde::Deserialize;
-use utoipa::ToSchema;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub use self::entity::{ActiveModel, Column, Entity, Model};
@@ -19,6 +20,8 @@ use super::Plugin;
 use crate::{
     api::{IdsBody, PageData, PageQuery},
     error::{ApiResult, AppError, ok, ok_empty},
+    excel::{self, Cell, Xlsx},
+    middleware::CurrentUser,
     seed::{Page, page},
     state::AppState,
 };
@@ -31,6 +34,7 @@ const PAGES: &[Page] = &[
         ("Create", "plugin:__NAME__:create"),
         ("Edit", "plugin:__NAME__:edit"),
         ("Delete", "plugin:__NAME__:delete"),
+        ("Export", "plugin:__NAME__:export"),
     ]),
 ];
 
@@ -47,9 +51,10 @@ impl Plugin for __PASCAL__Plugin {
     fn description(&self) -> &'static str {
         __DESCRIPTION__
     }
-
+__DATABASE_FN__
     async fn migrate(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
-        Ok(super::create_table(db, Entity).await?)
+        super::create_table(db, Entity).await?;
+__TENANT_MIGRATE__        Ok(())
     }
 
     fn pages(&self) -> &'static [Page] {
@@ -57,7 +62,11 @@ impl Plugin for __PASCAL__Plugin {
     }
 
     fn routes(&self) -> OpenApiRouter<AppState> {
-        OpenApiRouter::new().routes(routes!(list, create, delete)).routes(routes!(update))
+        OpenApiRouter::new()
+            .routes(routes!(list, create, delete))
+            .routes(routes!(update))
+            .routes(routes!(export))
+            .routes(routes!(options))
     }
 }
 
@@ -72,13 +81,29 @@ __VALIDATE__        Ok(())
     }
 }
 
-/// List __TITLE_DOC__
-#[utoipa::path(get, path = "/plugins/__NAME__/items", tag = "plugin: __NAME__", params(PageQuery),
-    security(("bearer" = [])), responses((status = 200, body = PageData<Model>)))]
-async fn list(State(state): State<AppState>, Query(q): Query<PageQuery>) -> ApiResult<PageData<Model>> {
-    let (page, page_size) = q.bounds();
+/// List filters, besides the keyword.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct Filters {
+__FILTER_FIELDS__}
+
+/// The records a list or export shows, newest first.
+fn filtered(__Q__: &PageQuery, __F__: &Filters, tenant: Option<i64>) -> Select<Entity> {
     __QUERY_MUT__query = Entity::find().order_by_desc(Column::Id);
-__SEARCH__    let paginator = query.paginate(&state.db, page_size);
+__TENANT_FILTER____SEARCH____FILTERS__    query
+}
+
+/// List __TITLE_DOC__
+#[utoipa::path(get, path = "/plugins/__NAME__/items", tag = "plugin: __NAME__", params(PageQuery, Filters),
+    security(("bearer" = [])), responses((status = 200, body = PageData<Model>)))]
+async fn list(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Query(q): Query<PageQuery>,
+    Query(f): Query<Filters>,
+) -> ApiResult<PageData<Model>> {
+    let (page, page_size) = q.bounds();
+    let paginator = filtered(&q, &f, crate::tenant::scope(&current)).paginate(__DB__, page_size);
     let total = paginator.num_items().await?;
     let list = paginator.fetch_page(page - 1).await?;
     ok(PageData { list, total, page, page_size })
@@ -87,12 +112,12 @@ __SEARCH__    let paginator = query.paginate(&state.db, page_size);
 /// Create __TITLE_DOC__
 #[utoipa::path(post, path = "/plugins/__NAME__/items", tag = "plugin: __NAME__", request_body = Req,
     security(("bearer" = [])))]
-async fn create(State(state): State<AppState>, Json(req): Json<Req>) -> ApiResult<i64> {
+async fn create(State(state): State<AppState>, __CURRENT__: CurrentUser, Json(req): Json<Req>) -> ApiResult<i64> {
     req.validate()?;
 __NOW__    let created = ActiveModel {
-__CREATE_SETS__        ..Default::default()
+__CREATE_SETS____TENANT_SET__        ..Default::default()
     }
-    .insert(&state.db)
+    .insert(__DB__)
     .await?;
     ok(created.id__ID_INTO__)
 }
@@ -100,18 +125,62 @@ __CREATE_SETS__        ..Default::default()
 /// Update __TITLE_DOC__
 #[utoipa::path(put, path = "/plugins/__NAME__/items/{id}", tag = "plugin: __NAME__", request_body = Req,
     security(("bearer" = [])))]
-async fn update(State(state): State<AppState>, Path(id): Path<__ID__>, Json(req): Json<Req>) -> ApiResult<()> {
+async fn update(
+    State(state): State<AppState>,
+    __CURRENT__: CurrentUser,
+    Path(id): Path<__ID__>,
+    Json(req): Json<Req>,
+) -> ApiResult<()> {
     req.validate()?;
-    let found = Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("record"))?;
-    let mut am = found.into_active_model();
-__UPDATE_SETS__    am.update(&state.db).await?;
+    let found = Entity::find_by_id(id).one(__DB__).await?.ok_or_else(|| AppError::not_found("record"))?;
+__TENANT_CHECK__    let mut am = found.into_active_model();
+__UPDATE_SETS__    am.update(__DB__).await?;
     ok_empty()
 }
 
 /// Delete __TITLE_DOC__
 #[utoipa::path(delete, path = "/plugins/__NAME__/items", tag = "plugin: __NAME__", request_body = IdsBody,
     security(("bearer" = [])), responses((status = 200, body = u64)))]
-async fn delete(State(state): State<AppState>, Json(body): Json<IdsBody>) -> ApiResult<u64> {
-    let res = Entity::delete_many().filter(Column::Id.is_in(body.ids)).exec(&state.db).await?;
+async fn delete(State(state): State<AppState>, __CURRENT__: CurrentUser, Json(body): Json<IdsBody>) -> ApiResult<u64> {
+    let doomed = Entity::delete_many().filter(Column::Id.is_in(body.ids));
+__TENANT_DELETE__    let res = doomed.exec(__DB__).await?;
     ok(res.rows_affected)
+}
+
+/// Export __TITLE_DOC__ (.xlsx), with the list filters
+#[utoipa::path(get, path = "/plugins/__NAME__/export", tag = "plugin: __NAME__", params(PageQuery, Filters),
+    security(("bearer" = [])),
+    responses((status = 200, content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")))]
+async fn export(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Query(q): Query<PageQuery>,
+    Query(f): Query<Filters>,
+) -> Result<Xlsx, AppError> {
+    let found = filtered(&q, &f, crate::tenant::scope(&current)).limit(excel::MAX_EXPORT_ROWS).all(__DB__).await?;
+    let rows: Vec<Vec<Cell>> = found
+        .into_iter()
+        .map(|r| {
+            vec![
+__EXPORT_CELLS__            ]
+        })
+        .collect();
+    let bytes = excel::workbook("__NAME__", &[__EXPORT_HEADERS__], rows)?;
+    Ok(Xlsx { filename: format!("__NAME__-{}.xlsx", Utc::now().format("%Y%m%d-%H%M%S")), bytes })
+}
+
+#[derive(Serialize, ToSchema)]
+#[schema(as = __PASCAL__Option)]
+pub struct OptionItem {
+    pub value: i64,
+    pub label: String,
+}
+
+/// __TITLE_DOC__ as select options, for fields of other plugins that point here
+#[utoipa::path(get, path = "/plugins/__NAME__/options", tag = "plugin: __NAME__", security(("bearer" = [])),
+    responses((status = 200, body = Vec<OptionItem>)))]
+async fn options(State(state): State<AppState>, current: CurrentUser) -> ApiResult<Vec<OptionItem>> {
+    let filters = Filters::default();
+    let found = filtered(&PageQuery::default(), &filters, crate::tenant::scope(&current)).limit(1000).all(__DB__).await?;
+    ok(found.into_iter().map(|r| OptionItem { value: r.id__ID_INTO__, label: __LABEL__ }).collect())
 }

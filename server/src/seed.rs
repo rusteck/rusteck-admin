@@ -108,10 +108,10 @@ const BASE_PAGES: &[Page] = &[
         "/system/logs",
         Some("system/logs"),
         "ScrollText",
-        8,
+        10,
         &[("Delete", "system:log:delete")],
     ),
-    page("/system", "Server Monitor", "/system/server", Some("system/server"), "Gauge", 11, &[]),
+    page("/system", "Server Monitor", "/system/server", Some("system/server"), "Gauge", 15, &[]),
     Page { hidden: true, ..page("", "Profile", "/profile", Some("profile"), "UserRound", 99, &[]) },
 ];
 
@@ -124,8 +124,18 @@ const LOGIN_LOG_PAGES: &[Page] = &[page(
     "/system/login-logs",
     Some("system/login-logs"),
     "LogIn",
-    9,
+    11,
     &[("Delete", "system:login-log:delete")],
+)];
+
+const ERROR_LOG_PAGES: &[Page] = &[page(
+    "/system",
+    "Error Logs",
+    "/system/error-logs",
+    Some("system/error-logs"),
+    "Bug",
+    12,
+    &[("Resolve", "system:error-log:edit"), ("Delete", "system:error-log:delete")],
 )];
 
 const DICT_PARAM_PAGES: &[Page] = &[
@@ -170,11 +180,77 @@ async fn setup_flag(txn: &DatabaseTransaction, fresh: bool) -> anyhow::Result<()
     Ok(())
 }
 
-const CODEGEN_PAGES: &[Page] =
-    &[page("/system", "Code Generator", "/system/codegen", Some("system/codegen"), "Code", 15, &[])];
+const SYSCONFIG_PAGES: &[Page] = &[page(
+    "/system",
+    "Settings",
+    "/system/settings",
+    Some("system/settings"),
+    "Settings2",
+    7,
+    &[("Edit", "system:config:edit")],
+)];
 
-const PLUGIN_PAGES: &[Page] =
-    &[page("/system", "Plugins", "/system/plugins", Some("system/plugins"), "Puzzle", 14, &[])];
+const TOKEN_PAGES: &[Page] = &[page(
+    "/system",
+    "API Tokens",
+    "/system/api-tokens",
+    Some("system/api-tokens"),
+    "KeyRound",
+    14,
+    &[("Create", "system:token:create"), ("Revoke", "system:token:delete")],
+)];
+
+const EXPORT_TEMPLATE_PAGES: &[Page] = &[page(
+    "/system",
+    "Export Templates",
+    "/system/export-templates",
+    Some("system/export-templates"),
+    "FileSpreadsheet",
+    9,
+    &[
+        ("Create", "system:export-template:create"),
+        ("Edit", "system:export-template:edit"),
+        ("Delete", "system:export-template:delete"),
+    ],
+)];
+
+const FORM_PAGES: &[Page] = &[page(
+    "/system",
+    "Form Designer",
+    "/system/forms",
+    Some("system/forms"),
+    "ClipboardList",
+    19,
+    &[
+        ("Create", "system:form:create"),
+        ("Edit", "system:form:edit"),
+        ("Delete", "system:form:delete"),
+        ("Answers", "system:form:submissions"),
+    ],
+)];
+
+const TENANT_PAGES: &[Page] = &[page(
+    "/system",
+    "Tenants",
+    "/system/tenants",
+    Some("system/tenants"),
+    "Building2",
+    20,
+    &[("Create", "system:tenant:create"), ("Edit", "system:tenant:edit"), ("Delete", "system:tenant:delete")],
+)];
+
+const CODEGEN_PAGES: &[Page] =
+    &[page("/system", "Code Generator", "/system/codegen", Some("system/codegen"), "Code", 18, &[])];
+
+const PLUGIN_PAGES: &[Page] = &[page(
+    "/system",
+    "Plugins",
+    "/system/plugins",
+    Some("system/plugins"),
+    "Puzzle",
+    17,
+    &[("Import package", "system:plugin:import"), ("Download package", "system:plugin:package")],
+)];
 
 const JOB_PAGES: &[Page] = &[page(
     "/system",
@@ -182,7 +258,7 @@ const JOB_PAGES: &[Page] = &[page(
     "/system/jobs",
     Some("system/jobs"),
     "Timer",
-    10,
+    13,
     &[
         ("Create", "system:job:create"),
         ("Edit", "system:job:edit"),
@@ -199,6 +275,7 @@ async fn default_jobs(txn: &DatabaseTransaction) -> anyhow::Result<()> {
         ("Clean operation logs", "clean_operation_logs", "0 3 * * *", r#"{"keep_days":90}"#, false),
         ("Clean login logs", "clean_login_logs", "10 3 * * *", r#"{"keep_days":90}"#, false),
         ("Clean job runs", "clean_job_logs", "20 3 * * *", r#"{"keep_days":30}"#, false),
+        ("Clean resolved errors", "clean_error_logs", "30 3 * * *", r#"{"keep_days":90}"#, false),
     ];
     let now = Utc::now();
     for (name, handler, cron, args, enabled) in jobs {
@@ -241,7 +318,7 @@ const EXCEL_BUTTONS: &[Page] = &[
         "/system/logs",
         Some("system/logs"),
         "ScrollText",
-        8,
+        10,
         &[("Export", "system:log:export")],
     ),
     page(
@@ -250,7 +327,7 @@ const EXCEL_BUTTONS: &[Page] = &[
         "/system/login-logs",
         Some("system/login-logs"),
         "LogIn",
-        9,
+        11,
         &[("Export", "system:login-log:export")],
     ),
 ];
@@ -260,7 +337,7 @@ const LINK_PAGES: &[Page] = &[
     Page {
         link: Some("/swagger-ui/"),
         embed: true,
-        ..page("/system", "API Docs", "/system/api-docs", None, "BookOpen", 13, &[])
+        ..page("/system", "API Docs", "/system/api-docs", None, "BookOpen", 16, &[])
     },
     Page {
         link: Some("https://github.com/rusteck/rusteck-admin"),
@@ -274,7 +351,7 @@ const FILE_PAGES: &[Page] = &[page(
     "/system/files",
     Some("system/files"),
     "FolderOpen",
-    7,
+    8,
     &[("Upload", "system:file:upload"), ("Rename", "system:file:edit"), ("Delete", "system:file:delete")],
 )];
 
@@ -341,9 +418,163 @@ async fn dicts_params(txn: &DatabaseTransaction) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `(path, old sort, new sort)`: one order for the system menu, which had ties. Only menus still at
+/// the old default move, so an order set on the Menus page is kept.
+const MENU_ORDER: &[(&str, i32, i32)] = &[
+    ("/system/settings", 8, 7),
+    ("/system/files", 7, 8),
+    ("/system/export-templates", 13, 9),
+    ("/system/logs", 8, 10),
+    ("/system/login-logs", 9, 11),
+    ("/system/error-logs", 9, 12),
+    ("/system/jobs", 10, 13),
+    ("/system/api-tokens", 9, 14),
+    ("/system/server", 11, 15),
+    ("/system/api-docs", 13, 16),
+    ("/system/plugins", 14, 17),
+    ("/system/codegen", 15, 18),
+];
+
+/// Top-level groups the system pages are split into: `(path, title, icon, sort, pages)`.
+const MENU_GROUPS: &[(&str, &str, &str, i32, &[&str])] = &[
+    (
+        "/access",
+        "Access Control",
+        "ShieldCheck",
+        10,
+        &["/system/roles", "/system/menus", "/system/apis", "/system/api-tokens"],
+    ),
+    ("/org", "Organization", "Building2", 11, &["/system/users", "/system/tenants"]),
+    (
+        "/ops",
+        "Operations",
+        "Activity",
+        13,
+        &["/system/logs", "/system/login-logs", "/system/error-logs", "/system/jobs", "/system/server"],
+    ),
+    (
+        "/dev",
+        "Developer Tools",
+        "Code",
+        14,
+        &["/system/codegen", "/system/forms", "/system/export-templates", "/system/plugins", "/system/api-docs"],
+    ),
+];
+
+/// Splits the long System menu into groups (what remains is renamed System Settings). Only pages
+/// still under System move; roles that had any of a group's pages get the group.
+async fn menu_groups(txn: &DatabaseTransaction) -> anyhow::Result<()> {
+    use sea_orm::sea_query::Expr;
+    let Some(system) = menu::Entity::find().filter(menu::Column::Path.eq("/system")).one(txn).await? else {
+        return Ok(());
+    };
+    if system.title == "System" {
+        let mut am: menu::ActiveModel = system.clone().into();
+        am.title = Set("System Settings".into());
+        am.sort = Set(12);
+        am.update(txn).await?;
+    }
+    let now = chrono::Utc::now();
+    for &(path, title, icon, sort, pages) in MENU_GROUPS {
+        let group = match menu::Entity::find().filter(menu::Column::Path.eq(path)).one(txn).await? {
+            Some(g) => g,
+            None => {
+                menu::ActiveModel {
+                    parent_id: Set(0),
+                    title: Set(title.into()),
+                    path: Set(path.into()),
+                    component: Set(None),
+                    icon: Set(Some(icon.into())),
+                    sort: Set(sort),
+                    hidden: Set(false),
+                    permission: Set(None),
+                    link: Set(None),
+                    embed: Set(false),
+                    keep_alive: Set(false),
+                    created_at: Set(now.into()),
+                    updated_at: Set(now.into()),
+                    ..Default::default()
+                }
+                .insert(txn)
+                .await?
+            }
+        };
+        let moved: Vec<i64> = menu::Entity::find()
+            .filter(menu::Column::Path.is_in(pages.iter().copied()))
+            .filter(menu::Column::ParentId.eq(system.id))
+            .all(txn)
+            .await?
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        if moved.is_empty() {
+            continue;
+        }
+        menu::Entity::update_many()
+            .col_expr(menu::Column::ParentId, Expr::value(group.id))
+            .filter(menu::Column::Id.is_in(moved.clone()))
+            .exec(txn)
+            .await?;
+        let roles: HashSet<i64> = role_menu::Entity::find()
+            .filter(role_menu::Column::MenuId.is_in(moved))
+            .all(txn)
+            .await?
+            .into_iter()
+            .map(|r| r.role_id)
+            .collect();
+        let has: HashSet<i64> = role_menu::Entity::find()
+            .filter(role_menu::Column::MenuId.eq(group.id))
+            .all(txn)
+            .await?
+            .into_iter()
+            .map(|r| r.role_id)
+            .collect();
+        let grants: Vec<role_menu::ActiveModel> = roles
+            .difference(&has)
+            .map(|&role_id| role_menu::ActiveModel { role_id: Set(role_id), menu_id: Set(group.id) })
+            .collect();
+        if !grants.is_empty() {
+            role_menu::Entity::insert_many(grants).exec(txn).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn menu_order(txn: &DatabaseTransaction) -> anyhow::Result<()> {
+    use sea_orm::sea_query::Expr;
+    for &(path, old, new) in MENU_ORDER {
+        menu::Entity::update_many()
+            .col_expr(menu::Column::Sort, Expr::value(new))
+            .filter(menu::Column::Path.eq(path))
+            .filter(menu::Column::Sort.eq(old))
+            .exec(txn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Seed steps in order. Never rename or reorder a released step: the name is what marks it done.
-const STEPS: &[&str] =
-    &["base", "login_logs", "dicts_params", "files", "menu_links", "excel", "jobs", "plugins", "codegen", "setup"];
+const STEPS: &[&str] = &[
+    "base",
+    "login_logs",
+    "dicts_params",
+    "files",
+    "menu_links",
+    "excel",
+    "jobs",
+    "plugins",
+    "codegen",
+    "setup",
+    "sysconfig",
+    "api_tokens",
+    "error_logs",
+    "export_templates",
+    "menu_order",
+    "plugin_packages",
+    "forms",
+    "tenants",
+    "menu_groups",
+];
 
 async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Result<()> {
     match step {
@@ -354,6 +585,20 @@ async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Re
         "excel" => ensure_pages(txn, EXCEL_BUTTONS).await,
         "plugins" => ensure_pages(txn, PLUGIN_PAGES).await,
         "codegen" => ensure_pages(txn, CODEGEN_PAGES).await,
+        "sysconfig" => ensure_pages(txn, SYSCONFIG_PAGES).await,
+        "api_tokens" => ensure_pages(txn, TOKEN_PAGES).await,
+        "export_templates" => ensure_pages(txn, EXPORT_TEMPLATE_PAGES).await,
+        "menu_order" => menu_order(txn).await,
+        // Adds the package buttons to the existing page.
+        "plugin_packages" => ensure_pages(txn, PLUGIN_PAGES).await,
+        "forms" => ensure_pages(txn, FORM_PAGES).await,
+        "tenants" => ensure_pages(txn, TENANT_PAGES).await,
+        "menu_groups" => menu_groups(txn).await,
+        "error_logs" => {
+            ensure_pages(txn, ERROR_LOG_PAGES).await?;
+            // Adds the new cleanup job to installs that already have the others.
+            default_jobs(txn).await
+        }
         // Installs that predate the wizard are already set up.
         "setup" => setup_flag(txn, fresh).await,
         "jobs" => {
@@ -385,6 +630,74 @@ pub async fn run(db: &DatabaseConnection) -> anyhow::Result<()> {
         txn.commit().await?;
     }
     Ok(())
+}
+
+/// An API that roles get when they already hold another: `(new, existing)`, each `(method, path)`.
+type Inherit = ((&'static str, &'static str), (&'static str, &'static str));
+
+/// Grant steps, applied once each after routes are registered (so the new APIs exist), recorded in
+/// `sys_seed_history` like [`STEPS`]. A route added to an existing feature goes here, so roles that
+/// could use the feature keep being able to; later revocations stick because a step never reruns.
+const GRANT_STEPS: &[(&str, &[Inherit])] = &[
+    (
+        "grant:file_categories",
+        &[
+            (("GET", "/api/file-categories"), ("GET", "/api/files")),
+            (("POST", "/api/file-categories"), ("PUT", "/api/files/{id}")),
+            (("PUT", "/api/file-categories/{id}"), ("PUT", "/api/files/{id}")),
+            (("DELETE", "/api/file-categories/{id}"), ("PUT", "/api/files/{id}")),
+            (("PUT", "/api/files/category"), ("PUT", "/api/files/{id}")),
+        ],
+    ),
+    (
+        // Whoever designs forms or generates code may draft them with AI.
+        "grant:ai_drafts",
+        &[
+            (("POST", "/api/ai/forms"), ("POST", "/api/forms")),
+            (("POST", "/api/ai/codegen"), ("POST", "/api/codegen/preview")),
+        ],
+    ),
+];
+
+/// Applies the [`GRANT_STEPS`] not yet recorded. Returns how many role grants were added.
+pub async fn grants(db: &DatabaseConnection) -> anyhow::Result<usize> {
+    use crate::entity::{api, role_api};
+    let applied: HashSet<String> = seed_history::Entity::find().all(db).await?.into_iter().map(|s| s.name).collect();
+    let mut added = 0;
+    for &(step, pairs) in GRANT_STEPS {
+        if applied.contains(step) {
+            continue;
+        }
+        let txn = db.begin().await?;
+        let apis: std::collections::HashMap<(String, String), i64> =
+            api::Entity::find().all(&txn).await?.into_iter().map(|a| ((a.method, a.path), a.id)).collect();
+        let id_of = |(method, path): (&str, &str)| apis.get(&(method.to_owned(), path.to_owned())).copied();
+        let held: HashSet<(i64, i64)> =
+            role_api::Entity::find().all(&txn).await?.into_iter().map(|g| (g.role_id, g.api_id)).collect();
+        let mut new = HashSet::new();
+        for &(target, source) in pairs {
+            // Either may have been deleted on the APIs page.
+            let (Some(target), Some(source)) = (id_of(target), id_of(source)) else { continue };
+            for &(role, _) in held.iter().filter(|&&(_, a)| a == source) {
+                if !held.contains(&(role, target)) {
+                    new.insert((role, target));
+                }
+            }
+        }
+        added += new.len();
+        if !new.is_empty() {
+            tracing::info!(step, grants = new.len(), "granting new APIs to roles that hold the related ones");
+            role_api::Entity::insert_many(
+                new.into_iter()
+                    .map(|(role_id, api_id)| role_api::ActiveModel { role_id: Set(role_id), api_id: Set(api_id) }),
+            )
+            .exec(&txn)
+            .await?;
+        }
+        seed_history::ActiveModel { name: Set(step.into()), applied_at: Set(Utc::now().into()) }.insert(&txn).await?;
+        txn.commit().await?;
+    }
+    Ok(added)
 }
 
 /// Creates the pages (and their buttons) that don't exist yet, matching menus by path and buttons by

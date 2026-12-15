@@ -41,12 +41,12 @@ function Crumbs() {
   const { data: menus = [] } = useMyMenus()
   const crumbs = useMemo(() => trail(menus, pathname), [menus, pathname])
   return (
-    <Breadcrumb className="hidden min-w-0 sm:block [&_li]:whitespace-nowrap [&_ol]:flex-nowrap">
+    <Breadcrumb className="hidden min-w-0 overflow-hidden sm:block [&_li]:min-w-0 [&_li]:whitespace-nowrap [&_ol]:flex-nowrap [&_span]:truncate">
       <BreadcrumbList>
         {crumbs.map((c, i) => (
           <Fragment key={c}>
-            {i > 0 && <BreadcrumbSeparator />}
-            <BreadcrumbItem>
+            {i > 0 && <BreadcrumbSeparator className="hidden lg:flex" />}
+            <BreadcrumbItem className={i < crumbs.length - 1 ? 'hidden lg:inline-flex' : undefined}>
               {i === crumbs.length - 1 ? <BreadcrumbPage>{menuTitle(t, c)}</BreadcrumbPage> : <span>{menuTitle(t, c)}</span>}
             </BreadcrumbItem>
           </Fragment>
@@ -196,7 +196,7 @@ export function Header() {
           <Crumbs />
         </>
       )}
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <CommandSearch />
         <FullscreenButton />
         <LocaleMenu />

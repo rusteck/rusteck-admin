@@ -43,7 +43,7 @@ pub struct Issued {
 pub struct Jwt {
     encoding: EncodingKey,
     decoding: DecodingKey,
-    expire_hours: i64,
+    expire_hours: std::sync::atomic::AtomicI64,
 }
 
 impl Jwt {
@@ -51,13 +51,13 @@ impl Jwt {
         Self {
             encoding: EncodingKey::from_secret(secret.as_bytes()),
             decoding: DecodingKey::from_secret(secret.as_bytes()),
-            expire_hours,
+            expire_hours: expire_hours.into(),
         }
     }
 
     pub fn issue(&self, user_id: i64, username: &str, version: i32) -> anyhow::Result<Issued> {
         let now = Utc::now().timestamp();
-        let exp = now + self.expire_hours * 3600;
+        let exp = now + self.expire_hours() * 3600;
         let claims = Claims {
             sub: user_id,
             username: username.to_string(),
@@ -67,6 +67,15 @@ impl Jwt {
             exp,
         };
         Ok(Issued { token: encode(&Header::default(), &claims, &self.encoding)?, expires_at: exp })
+    }
+
+    pub fn expire_hours(&self) -> i64 {
+        self.expire_hours.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Applies to tokens issued from now on.
+    pub fn set_expire_hours(&self, hours: i64) {
+        self.expire_hours.store(hours, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn verify(&self, token: &str) -> Option<Claims> {

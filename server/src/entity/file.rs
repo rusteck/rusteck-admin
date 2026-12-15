@@ -18,6 +18,9 @@ pub struct Model {
     pub mime: String,
     pub size: i64,
     pub uploader_id: Option<i64>,
+    /// Its media library category; `None` is uncategorised.
+    #[sea_orm(indexed)]
+    pub category_id: Option<i64>,
     pub created_at: DateTimeWithTimeZone,
 }
 

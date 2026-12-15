@@ -8,6 +8,7 @@ node_modules/
 
 # Uploaded files (local storage)
 /server/uploads/
+/server/uploads.parts/
 
 # Env
 .env

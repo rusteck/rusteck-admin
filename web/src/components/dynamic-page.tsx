@@ -2,7 +2,7 @@ import { lazy, Suspense, useMemo, type ComponentType, type LazyExoticComponent }
 import { Link, Navigate, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { fmt, menuTitle, useT } from '@/i18n'
-import { Skeleton } from '@/components/ui/skeleton'
+import { PageSkeleton } from '@/components/page-skeleton'
 import { flattenMenus, isPage, menuHref, useMe, useMyMenus } from '@/lib/queries'
 
 const modules = import.meta.glob<{ default: ComponentType }>('../pages/**/*.tsx')
@@ -20,13 +20,9 @@ function pageFor(component: string) {
   return page
 }
 
-function Loading() {
-  return (
-    <div className="space-y-3">
-      <Skeleton className="h-8 w-48" />
-      <Skeleton className="h-64 w-full" />
-    </div>
-  )
+/** Before the menus arrive the page is unknown; built-in pages live at their component's path. */
+function Loading({ path }: { path: string }) {
+  return <PageSkeleton component={path.replace(/^\//, '') || 'dashboard'} />
 }
 
 function Message({ code, title, text }: { code: string; title: string; text: string }) {
@@ -51,7 +47,7 @@ export function DynamicPage({ path }: { path?: string }) {
     () => flattenMenus(menus ?? []).find((m) => m.path === pathname && isPage(m)),
     [menus, pathname],
   )
-  if (isLoading) return <Loading />
+  if (isLoading) return <Loading path={pathname} />
   if (menu?.link && menu.embed) {
     return (
       <iframe
@@ -66,8 +62,10 @@ export function DynamicPage({ path }: { path?: string }) {
   const Page = pageFor(menu.component)
   if (!Page) return <Message code="500" title={t.layout.missingPage} text={fmt(t.layout.missingPageText, { file: `src/pages/${menu.component}.tsx` })} />
   return (
-    <Suspense fallback={<Loading />}>
-      <Page />
+    <Suspense fallback={<PageSkeleton component={menu.component} title={menuTitle(t, menu.title)} />}>
+      <div className="reveal">
+        <Page />
+      </div>
     </Suspense>
   )
 }
@@ -77,7 +75,7 @@ export function HomeRedirect() {
   const t = useT()
   const { data: menus, isLoading } = useMyMenus()
   const { data: me, isLoading: meLoading } = useMe()
-  if (isLoading || meLoading) return <Loading />
+  if (isLoading || meLoading) return <Loading path="/dashboard" />
   const pages = flattenMenus(menus ?? []).filter(isPage)
   // The active role's home page when the user can open it, else the first page in the sidebar.
   const first = pages.find((m) => m.path === me?.home) ?? pages.find((m) => !m.hidden)

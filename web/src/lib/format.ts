@@ -10,3 +10,6 @@ export function formatBytes(bytes: number) {
   }
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`
 }
+
+/** A time in the browser's own format, as wide as a real one: for placeholders. */
+export const SAMPLE_TIME = new Date(2000, 0, 1, 23, 59, 59).toLocaleTimeString()

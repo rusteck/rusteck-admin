@@ -3,6 +3,7 @@
 //! written only when `CODEGEN_ROOT` points at a checkout (a development setting).
 
 pub mod introspect;
+pub mod package;
 mod render;
 
 use std::path::{Path, PathBuf};
@@ -10,7 +11,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub use render::render;
+pub use render::{
+    EXTRA_DIR, EXTRA_PLACEHOLDERS, EXTRA_ROOTS, Extra, OVERRIDE_DIR, TEMPLATE_NAMES, Templates, builtin, placeholders,
+    render, render_with,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +47,14 @@ pub struct FieldSpec {
     /// Dictionary code: edited with a select and shown as a tag (string fields only).
     #[serde(default)]
     pub dict: Option<String>,
+    /// Gets its own filter above the list: a select for dictionaries, booleans and relations, a
+    /// range for numbers and dates, "contains" for other text.
+    #[serde(default)]
+    pub filter: bool,
+    /// Name of a generated plugin this field points at (integer fields): edited with a select of
+    /// that plugin's records and shown by their label.
+    #[serde(default)]
+    pub relation: Option<String>,
 }
 
 fn yes() -> bool {
@@ -76,6 +88,12 @@ pub struct Spec {
     #[serde(default = "yes")]
     pub timestamps: bool,
     pub fields: Vec<FieldSpec>,
+    /// Keep the table in another database: an alias from `DATABASE_URL_<ALIAS>`.
+    #[serde(default)]
+    pub database: Option<String>,
+    /// Adds `tenant_id`: each tenant sees only its own records (see `crate::tenant`).
+    #[serde(default = "yes")]
+    pub tenant: bool,
 }
 
 fn default_icon() -> String {
@@ -83,6 +101,11 @@ fn default_icon() -> String {
 }
 
 impl Spec {
+    /// The other database the table lives in, if any.
+    pub fn alias(&self) -> Option<&str> {
+        self.database.as_deref().filter(|d| !d.is_empty())
+    }
+
     pub fn table(&self) -> String {
         self.table.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| format!("plugin_{}", self.name))
     }
@@ -99,6 +122,9 @@ impl Spec {
         }
         if !is_ident(&self.table()) {
             return Err("table must be snake_case".into());
+        }
+        if self.alias().is_some_and(|a| !is_ident(a)) {
+            return Err("database must be an alias such as reports".into());
         }
         if self.fields.is_empty() {
             return Err("add at least one field".into());
@@ -123,6 +149,17 @@ impl Spec {
             if f.searchable && !matches!(f.kind, Kind::String | Kind::Text) {
                 return Err(format!("field {}: only text fields can be searched", f.name));
             }
+            if f.filter && f.kind == Kind::Text {
+                return Err(format!("field {}: long text cannot be a filter; make it searchable", f.name));
+            }
+            if let Some(target) = f.relation.as_deref().filter(|r| !r.is_empty()) {
+                if !matches!(f.kind, Kind::Int | Kind::BigInt) {
+                    return Err(format!("field {}: only integer fields can point at another plugin", f.name));
+                }
+                if !is_ident(target) {
+                    return Err(format!("field {}: bad relation", f.name));
+                }
+            }
             if let Some(code) = f.dict.as_deref().filter(|c| !c.is_empty()) {
                 if f.kind != Kind::String {
                     return Err(format!("field {}: only string fields can use a dictionary", f.name));
@@ -134,12 +171,24 @@ impl Spec {
         }
         Ok(())
     }
+
+    /// The field records are labelled with in other plugins' selects: the first required text
+    /// field, else the first text field.
+    pub fn label_field(&self) -> Option<&FieldSpec> {
+        let text = |f: &&FieldSpec| f.kind == Kind::String;
+        self.fields.iter().filter(text).find(|f| f.required).or_else(|| self.fields.iter().find(text))
+    }
+
+    /// Plugins this one points at.
+    pub fn relations(&self) -> impl Iterator<Item = &str> {
+        self.fields.iter().filter_map(|f| f.relation.as_deref().filter(|r| !r.is_empty()))
+    }
 }
 
 /// Names the entity or Rust already uses.
 #[rustfmt::skip]
 const RESERVED_FIELDS: &[&str] = &[
-    "id", "created_at", "updated_at", "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
+    "id", "created_at", "updated_at", "tenant_id", "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
     "enum", "extern", "false", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
     "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "unsafe", "use",
     "where", "while", "yield", "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof",
@@ -147,13 +196,13 @@ const RESERVED_FIELDS: &[&str] = &[
 ];
 
 /// `[a-z][a-z0-9_]*` without `__` or a trailing `_`, and not a Rust keyword.
-fn is_ident(s: &str) -> bool {
+pub fn is_ident(s: &str) -> bool {
     let mut chars = s.chars();
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         && !s.contains("__")
         && !s.ends_with('_')
-        && !RESERVED_FIELDS[3..].contains(&s)
+        && !RESERVED_FIELDS[4..].contains(&s)
 }
 
 pub fn pascal(snake: &str) -> String {
@@ -241,7 +290,10 @@ pub fn generated(root: &Path) -> Vec<String> {
     let Ok(dirs) = std::fs::read_dir(root.join("server/src/plugins")) else { return Vec::new() };
     let mut names: Vec<String> = dirs
         .flatten()
-        .filter(|d| std::fs::read_to_string(d.path().join("mod.rs")).is_ok_and(|s| s.starts_with(HEADER)))
+        .filter(|d| {
+            std::fs::read_to_string(d.path().join("mod.rs")).is_ok_and(|s| s.starts_with(HEADER))
+                || d.path().join(package::MANIFEST).exists()
+        })
         .filter_map(|d| d.file_name().into_string().ok())
         .collect();
     names.sort();
@@ -249,6 +301,14 @@ pub fn generated(root: &Path) -> Vec<String> {
 }
 
 /// Deletes a generated plugin's source and unregisters it. Its table and menus stay.
+/// The table a generated plugin's entity names, read from its source.
+pub fn table_of(root: &Path, name: &str) -> Option<String> {
+    let source = std::fs::read_to_string(plugin_dir(root, name).join("entity.rs")).ok()?;
+    let rest = source.split("table_name = \"").nth(1)?;
+    let table = rest.split('"').next()?;
+    is_ident(table).then(|| table.to_owned())
+}
+
 pub fn remove(root: &Path, name: &str) -> Result<(), String> {
     if !is_ident(name) || !generated(root).iter().any(|n| n == name) {
         return Err(format!("{name} is not a generated plugin"));
@@ -260,9 +320,10 @@ pub fn remove(root: &Path, name: &str) -> Result<(), String> {
     let kept: Vec<&str> = source.lines().filter(|l| l.trim() != mod_line && l.trim() != arc_line).collect();
     std::fs::write(&registry, kept.join("\n") + "\n").map_err(|e| e.to_string())?;
     std::fs::remove_dir_all(plugin_dir(root, name)).map_err(|e| e.to_string())?;
-    let pages = page_dir(root, name);
-    if pages.exists() {
-        std::fs::remove_dir_all(pages).map_err(|e| e.to_string())?;
+    for dir in [page_dir(root, name), root.join("web/src/plugins").join(name)] {
+        if dir.exists() {
+            std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

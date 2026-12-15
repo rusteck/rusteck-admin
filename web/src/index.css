@@ -49,6 +49,7 @@
 }
 
 :root {
+    color-scheme: light;
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
     --card: oklch(1 0 0);
@@ -86,6 +87,8 @@
 }
 
 .dark {
+    /* Native scrollbars, date pickers and form controls follow the theme. */
+    color-scheme: dark;
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -159,4 +162,29 @@
 @keyframes rusteck-progress {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(250%); }
+}
+
+/* Content fades in over where its skeleton was; skeletons themselves wait a moment, so a fast
+   load goes straight to the content without a gray flash. */
+@keyframes rusteck-reveal {
+    from {
+        opacity: 0.2;
+    }
+}
+@keyframes rusteck-skeleton-in {
+    from {
+        opacity: 0;
+    }
+}
+.reveal {
+    animation: rusteck-reveal 280ms ease-out both;
+}
+.skeleton-in {
+    animation: rusteck-skeleton-in 200ms ease-out 120ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+    .reveal,
+    .skeleton-in {
+        animation: none;
+    }
 }

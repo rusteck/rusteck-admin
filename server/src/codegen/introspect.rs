@@ -26,13 +26,16 @@ pub async fn tables(db: &DatabaseConnection) -> Result<Vec<String>, DbErr> {
     rows.iter().map(|r| r.try_get::<String>("", "t")).collect()
 }
 
-struct Col {
-    name: String,
-    ty: String,
-    nullable: bool,
+/// A column as the database describes it.
+pub struct Col {
+    pub name: String,
+    /// The database's type name, lower-cased.
+    pub ty: String,
+    pub nullable: bool,
 }
 
-async fn columns(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, DbErr> {
+/// `table`'s columns in order. Only call with a name from [`tables`].
+pub async fn columns(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, DbErr> {
     let backend = db.get_database_backend();
     let stmt = match backend {
         // PRAGMA takes no bind parameters; the name was checked against `tables()`.
@@ -49,7 +52,8 @@ async fn columns(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, DbErr
         ),
         _ => Statement::from_sql_and_values(
             backend,
-            "SELECT column_name AS c, data_type AS ty, is_nullable = 'YES' AS nullable \
+            // `column_type` keeps `tinyint(1)`, MySQL's boolean.
+            "SELECT column_name AS c, column_type AS ty, is_nullable = 'YES' AS nullable \
              FROM information_schema.columns WHERE table_schema = database() AND table_name = ? \
              ORDER BY ordinal_position",
             [table.into()],
@@ -69,9 +73,10 @@ async fn columns(db: &DatabaseConnection, table: &str) -> Result<Vec<Col>, DbErr
         .collect()
 }
 
-fn kind_of(ty: &str) -> Kind {
+/// The field kind a database type maps to.
+pub fn kind_of(ty: &str) -> Kind {
     let has = |s: &str| ty.contains(s);
-    if has("bool") {
+    if has("bool") || ty == "tinyint(1)" {
         Kind::Bool
     } else if has("timestamp") || has("datetime") {
         Kind::DateTime
@@ -115,10 +120,13 @@ pub async fn import(db: &DatabaseConnection, table: &str) -> Result<Option<Resul
     };
     let has = |n: &str| cols.iter().any(|c| c.name == n && kind_of(&c.ty) == Kind::DateTime);
     let timestamps = has("created_at") && has("updated_at");
+    // An existing table is scoped to tenants only if it already has the column.
+    let tenant = cols.iter().any(|c| c.name == "tenant_id");
     let mut skipped = Vec::new();
     let mut fields = Vec::new();
     for c in &cols {
-        if c.name == "id" || (timestamps && (c.name == "created_at" || c.name == "updated_at")) {
+        if c.name == "id" || c.name == "tenant_id" || (timestamps && (c.name == "created_at" || c.name == "updated_at"))
+        {
             continue;
         }
         if !super::is_ident(&c.name) || super::RESERVED_FIELDS.contains(&c.name.as_str()) {
@@ -138,6 +146,8 @@ pub async fn import(db: &DatabaseConnection, table: &str) -> Result<Option<Resul
             searchable: kind == Kind::String && fields.iter().filter(|f: &&FieldSpec| f.searchable).count() < 2,
             in_list: kind != Kind::Text,
             dict: None,
+            filter: matches!(kind, Kind::Bool | Kind::Date | Kind::DateTime),
+            relation: None,
         });
     }
     let name: String = table.trim_start_matches("plugin_").chars().take(30).collect();
@@ -150,7 +160,9 @@ pub async fn import(db: &DatabaseConnection, table: &str) -> Result<Option<Resul
             table: Some(table.to_owned()),
             id_kind,
             timestamps,
+            tenant,
             fields,
+            database: None,
         },
         skipped,
     })))

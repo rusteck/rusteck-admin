@@ -17,6 +17,9 @@ pub struct Model {
     /// Page opened after sign-in while this role is active.
     #[sea_orm(default_value = "/dashboard")]
     pub home_path: String,
+    /// Owning tenant; 0 is the platform.
+    #[sea_orm(default_value = 0, indexed)]
+    pub tenant_id: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

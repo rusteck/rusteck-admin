@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::{Handler, JobResult};
 use crate::{
-    entity::{job_log, jwt_blacklist, login_log, operation_log},
+    entity::{error_log, job_log, jwt_blacklist, login_log, operation_log},
     state::AppState,
 };
 
@@ -62,6 +62,22 @@ pub fn handlers() -> Vec<Handler> {
                         .exec(&state.db)
                         .await?;
                     Ok(format!("removed {} logs older than {days} days", res.rows_affected))
+                })
+            },
+        },
+        Handler {
+            key: "clean_error_logs",
+            description: "Delete resolved server errors older than keep_days (default 90).",
+            args_example: r#"{"keep_days": 90}"#,
+            run: |state: AppState, args| -> JobResult {
+                Box::pin(async move {
+                    let days = keep_days(&args, 90)?;
+                    let res = error_log::Entity::delete_many()
+                        .filter(error_log::Column::Resolved.eq(true))
+                        .filter(error_log::Column::CreatedAt.lt(Utc::now() - Duration::days(days)))
+                        .exec(&state.db)
+                        .await?;
+                    Ok(format!("removed {} resolved errors older than {days} days", res.rows_affected))
                 })
             },
         },

@@ -2,9 +2,15 @@
 //! migrations build tables straight from these definitions (`migration.rs`).
 
 pub mod api;
+pub mod api_token;
 pub mod dict;
 pub mod dict_item;
+pub mod error_log;
+pub mod export_template;
 pub mod file;
+pub mod file_category;
+pub mod form;
+pub mod form_submission;
 pub mod job;
 pub mod job_log;
 pub mod jwt_blacklist;
@@ -17,5 +23,6 @@ pub mod role_api;
 pub mod role_data_role;
 pub mod role_menu;
 pub mod seed_history;
+pub mod tenant;
 pub mod user;
 pub mod user_role;
