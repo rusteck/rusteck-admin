@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Hexagon, RotateCw } from 'lucide-react'
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -19,12 +19,17 @@ export function LoginPage() {
   const { token, setToken } = useAuth()
   const navigate = useNavigate()
   const site = useSite()
-  const [username, setUsername] = useState('admin')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [answer, setAnswer] = useState('')
   // Shown when the server always wants one, or once it answered 428 (after failed logins).
   const [needCaptcha, setNeedCaptcha] = useState(false)
-  const { data: options } = useQuery({ queryKey: ['login-options'], queryFn: () => api.get<{ captcha_always: boolean }>('/auth/options') })
+  const { data: options } = useQuery({
+    queryKey: ['login-options'],
+    queryFn: () => api.get<{ captcha_always: boolean; password_reset: boolean; demo: boolean }>('/auth/options'),
+  })
+  // The dev server shows them too; a production build only on a public demo (DEMO_MODE).
+  const showDemo = !!options?.demo || import.meta.env.MODE === 'development'
   const showCaptcha = needCaptcha || !!options?.captcha_always
   const captcha = useQuery({
     queryKey: ['captcha'],
@@ -82,7 +87,14 @@ export function LoginPage() {
               <Input id="username" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="password">{t.auth.password}</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="password">{t.auth.password}</Label>
+                {options?.password_reset && (
+                  <Link to="/forgot" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                    {t.auth.forgot}
+                  </Link>
+                )}
+              </div>
               <Input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
             </div>
             {showCaptcha && (
@@ -106,7 +118,15 @@ export function LoginPage() {
             <Button type="submit" disabled={login.isPending}>
               {login.isPending ? t.auth.signingIn : t.auth.signIn}
             </Button>
-            <p className="text-center text-xs text-muted-foreground">{t.auth.demoHint}</p>
+            {showDemo && (
+              <button
+                type="button"
+                className="text-center text-xs text-muted-foreground hover:text-foreground"
+                onClick={() => { setUsername('admin'); setPassword('123456') }}
+              >
+                {t.auth.demoHint}
+              </button>
+            )}
           </form>
         </CardContent>
       </Card>

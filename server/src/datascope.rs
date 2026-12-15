@@ -3,10 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
 use crate::{
-    entity::{role, role_data_role, user_role},
+    entity::{role, role_data_role, user, user_role},
     error::AppError,
     middleware::CurrentUser,
 };
@@ -21,6 +21,30 @@ pub const SCOPES: [&str; 3] = [ALL, ROLES, SELF];
 /// Scopes widen each other: holding one `all` role sees everything, otherwise the union of what
 /// each role allows. One's own records are always visible.
 pub async fn visible_users(db: &DatabaseConnection, current: &CurrentUser) -> Result<Option<Vec<i64>>, AppError> {
+    let within = within_tenant(db, current).await?;
+    let Some(mut visible) = users_by_role(db, current).await? else { return Ok(within) };
+    if let Some(tenant_users) = within {
+        let tenant_users: BTreeSet<i64> = tenant_users.into_iter().collect();
+        visible.retain(|id| tenant_users.contains(id));
+    }
+    Ok(Some(visible))
+}
+
+/// A tenant user's fellow users; `None` for the platform.
+async fn within_tenant(db: &DatabaseConnection, current: &CurrentUser) -> Result<Option<Vec<i64>>, AppError> {
+    let Some(tenant) = crate::tenant::scope(current) else { return Ok(None) };
+    let ids = user::Entity::find()
+        .filter(user::Column::TenantId.eq(tenant))
+        .select_only()
+        .column(user::Column::Id)
+        .into_tuple()
+        .all(db)
+        .await?;
+    Ok(Some(ids))
+}
+
+/// What the roles' data scopes allow, ignoring tenants.
+async fn users_by_role(db: &DatabaseConnection, current: &CurrentUser) -> Result<Option<Vec<i64>>, AppError> {
     if current.is_admin {
         return Ok(None);
     }

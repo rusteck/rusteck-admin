@@ -1,9 +1,10 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, Check, Copy, ExternalLink, FileText, Film, Music, Pencil, Trash2, Upload } from 'lucide-react'
+import { Archive, Check, Copy, ExternalLink, FileText, Film, FolderInput, Music, Pencil, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, Field, PageHeader } from '@/components/common'
 import { type Column, DataTable, usePaging } from '@/components/data-table'
+import { CategorySelect, FileCategoryPanel } from '@/components/file-categories'
 import { FilterSelect } from '@/components/filter-select'
 import { SearchInput } from '@/components/search-input'
 import { Button } from '@/components/ui/button'
@@ -13,6 +14,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { CHUNK_SIZE, uploadChunked } from '@/lib/chunked-upload'
+import type { CategoryFilter } from '@/lib/file-categories'
 import { formatBytes } from '@/lib/format'
 import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime } from '@/lib/queries'
@@ -28,6 +31,7 @@ export interface StoredFile {
   mime: string
   size: number
   uploader: string | null
+  category_id: number | null
   created_at: string
 }
 
@@ -93,6 +97,37 @@ function RenameDialog({ file, onClose }: { file: StoredFile; onClose: () => void
   )
 }
 
+function MoveDialog({ ids, onClose, onMoved }: { ids: number[]; onClose: () => void; onMoved: () => void }) {
+  const t = useT()
+  const queryClient = useQueryClient()
+  const [target, setTarget] = useState('none')
+  const move = useMutation({
+    mutationFn: () => api.put<number>('/files/category', { ids, category_id: target === 'none' ? null : Number(target) }),
+    onSuccess: (n) => {
+      toast.success(fmt(t.fileCategories.moved, { count: n }))
+      queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['file-categories'] })
+      onMoved()
+      onClose()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader><DialogTitle>{fmt(t.fileCategories.moveTitle, { count: ids.length })}</DialogTitle></DialogHeader>
+        <Field label={t.fileCategories.target} htmlFor="move-target">
+          <CategorySelect id="move-target" value={target} onChange={setTarget} rootLabel={t.fileCategories.uncategorised} />
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>{t.common.cancel}</Button>
+          <Button disabled={move.isPending} onClick={() => move.mutate()}>{t.fileCategories.move}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function Preview({ file, onClose }: { file: StoredFile; onClose: () => void }) {
   const t = useT()
   return (
@@ -108,7 +143,7 @@ function Preview({ file, onClose }: { file: StoredFile; onClose: () => void }) {
           {formatBytes(file.size)} · {file.mime} · {file.uploader ?? '–'} · {formatTime(file.created_at)}
         </p>
         <DialogFooter>
-          <Button variant="outline" render={<a href={file.url} target="_blank" rel="noreferrer" />}><ExternalLink /> {t.files.open}</Button>
+          <Button variant="outline" nativeButton={false} render={<a href={file.url} target="_blank" rel="noreferrer" />}><ExternalLink /> {t.files.open}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -122,6 +157,8 @@ export default function FilesPage() {
   const paging = usePaging(20)
   const [keyword, setKeyword] = useState('')
   const [kind, setKind] = useState('')
+  const [category, setCategory] = useState<CategoryFilter>('')
+  const [moving, setMoving] = useState(false)
   const [selected, setSelected] = useState<Set<number | string>>(new Set())
   const [renaming, setRenaming] = useState<StoredFile | null>(null)
   const [previewing, setPreviewing] = useState<StoredFile | null>(null)
@@ -130,16 +167,37 @@ export default function FilesPage() {
   const { copied, copy } = useCopy()
 
   const query = useQuery({
-    queryKey: ['files', paging.page, paging.pageSize, keyword, kind],
-    queryFn: () => api.get<Page<StoredFile>>('/files', { page: paging.page, page_size: paging.pageSize, keyword, kind }),
+    queryKey: ['files', paging.page, paging.pageSize, keyword, kind, category],
+    queryFn: () => api.get<Page<StoredFile>>('/files', { page: paging.page, page_size: paging.pageSize, keyword, kind, category }),
     placeholderData: keepPreviousData,
   })
+  const [percent, setPercent] = useState<number | null>(null)
+  // Uploads land in the category on screen.
+  const target = category === '' || category === 'none' ? null : Number(category)
   const upload = useMutation({
-    mutationFn: (files: File[]) => api.upload<StoredFile[]>('/files', files),
+    mutationFn: async (files: File[]) => {
+      const total = files.reduce((n, f) => n + f.size, 0) || 1
+      let done = 0
+      setPercent(0)
+      const saved: StoredFile[] = []
+      const small = files.filter((f) => f.size <= CHUNK_SIZE)
+      if (small.length) {
+        saved.push(...(await api.upload<StoredFile[]>(target === null ? '/files' : `/files?category_id=${target}`, small)))
+        done += small.reduce((n, f) => n + f.size, 0)
+        setPercent(Math.round((done / total) * 100))
+      }
+      for (const f of files.filter((f) => f.size > CHUNK_SIZE)) {
+        saved.push(await uploadChunked<StoredFile>(f, (sent) => setPercent(Math.round(((done + sent) / total) * 100)), target))
+        done += f.size
+      }
+      return saved
+    },
+    onSettled: () => setPercent(null),
     onSuccess: (saved) => {
       toast.success(fmt(t.files.uploaded, { count: saved.length }))
       paging.reset()
       queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['file-categories'] })
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
@@ -149,10 +207,12 @@ export default function FilesPage() {
       toast.success(t.common.deleted)
       setSelected(new Set())
       queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['file-categories'] })
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
   const canUpload = can('system:file:upload')
+  const canSelect = can('system:file:delete') || can('system:file:edit')
   const send = (list: FileList | null) => {
     if (list?.length) upload.mutate([...list])
   }
@@ -209,76 +269,91 @@ export default function FilesPage() {
       }}
     >
       <PageHeader title={t.files.title} description={t.files.description} />
-      <Card>
-        <CardContent>
-          <DataTable
-            id="files"
-            columns={columns}
-            rows={query.data?.list}
-            rowKey={(f) => f.id}
-            loading={query.isFetching}
-            onRefresh={() => query.refetch()}
-            pagination={paging.props(query.data?.total ?? 0)}
-            selection={can('system:file:delete') ? { selected, onChange: setSelected } : undefined}
-            filters={
-              <>
-                <SearchInput value={keyword} onChange={(k) => { paging.reset(); setKeyword(k) }} placeholder={t.files.search} />
-                <FilterSelect
-                  value={kind}
-                  onChange={(k) => { paging.reset(); setKind(k) }}
-                  allLabel={t.files.allKinds}
-                  options={(['image', 'document', 'video', 'audio', 'archive'] as const).map((k) => ({ value: k, label: t.files.kinds[k] }))}
-                />
-              </>
-            }
-            actions={
-              canUpload && (
+      <div className="grid items-start gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <FileCategoryPanel
+          value={category}
+          onChange={(c) => { paging.reset(); setSelected(new Set()); setCategory(c) }}
+          editable={can('system:file:edit')}
+          className="lg:sticky lg:top-4"
+        />
+        <Card>
+          <CardContent>
+            <DataTable
+              id="files"
+              columns={columns}
+              rows={query.data?.list}
+              rowKey={(f) => f.id}
+              loading={query.isFetching}
+              onRefresh={() => query.refetch()}
+              pagination={paging.props(query.data?.total ?? 0)}
+              selection={canSelect ? { selected, onChange: setSelected } : undefined}
+              filters={
                 <>
-                  <input ref={input} type="file" multiple hidden onChange={(e) => { send(e.target.files); e.target.value = '' }} />
-                  <Button size="sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
-                    <Upload className={cn(upload.isPending && 'animate-bounce')} /> {upload.isPending ? t.files.uploading : t.files.upload}
-                  </Button>
-                </>
-              )
-            }
-            batchActions={
-              <ConfirmButton
-                title={fmt(t.common.batchDeleteConfirm, { count: selected.size })}
-                description={t.common.cannotUndo}
-                onConfirm={() => remove.mutate([...selected] as number[])}
-                trigger={<Button variant="ghost" size="sm" className="text-destructive"><Trash2 /> {t.common.batchDelete}</Button>}
-              />
-            }
-            grid={(f, { checked, toggle }) => (
-              <div
-                className={cn(
-                  'group relative overflow-hidden rounded-lg border bg-card transition hover:shadow-sm',
-                  checked && 'border-primary ring-2 ring-primary/30',
-                )}
-              >
-                <button type="button" className="block aspect-square w-full overflow-hidden border-b" onClick={() => open(f)} aria-label={f.name}>
-                  <Thumb file={f} className="transition group-hover:scale-[1.03]" />
-                </button>
-                {can('system:file:delete') && (
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={toggle}
-                    aria-label={t.logs.selectRow}
-                    className={cn('absolute top-2 left-2 bg-background/90 shadow-sm transition', !checked && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                  <SearchInput value={keyword} onChange={(k) => { paging.reset(); setKeyword(k) }} placeholder={t.files.search} />
+                  <FilterSelect
+                    value={kind}
+                    onChange={(k) => { paging.reset(); setKind(k) }}
+                    allLabel={t.files.allKinds}
+                    options={(['image', 'document', 'video', 'audio', 'archive'] as const).map((k) => ({ value: k, label: t.files.kinds[k] }))}
                   />
-                )}
-                <div className="grid gap-0.5 px-2.5 py-2">
-                  <span className="truncate text-sm font-medium" title={f.name}>{f.name}</span>
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(f.size)}</span>
-                    <div className="-mr-1.5 flex opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">{actions(f, 'icon-xs')}</div>
+                </>
+              }
+              actions={
+                canUpload && (
+                  <>
+                    <input ref={input} type="file" multiple hidden onChange={(e) => { send(e.target.files); e.target.value = '' }} />
+                    <Button size="sm" disabled={upload.isPending} onClick={() => input.current?.click()}>
+                      <Upload className={cn(upload.isPending && 'animate-bounce')} /> {upload.isPending ? `${t.files.uploading} ${percent ?? 0}%` : t.files.upload}
+                    </Button>
+                  </>
+                )
+              }
+              batchActions={
+                <>
+                  {can('system:file:edit') && (
+                    <Button variant="ghost" size="sm" onClick={() => setMoving(true)}><FolderInput /> {t.fileCategories.move}</Button>
+                  )}
+                  {can('system:file:delete') && (
+                    <ConfirmButton
+                      title={fmt(t.common.batchDeleteConfirm, { count: selected.size })}
+                      description={t.common.cannotUndo}
+                      onConfirm={() => remove.mutate([...selected] as number[])}
+                      trigger={<Button variant="ghost" size="sm" className="text-destructive"><Trash2 /> {t.common.batchDelete}</Button>}
+                    />
+                  )}
+                </>
+              }
+              grid={(f, { checked, toggle }) => (
+                <div
+                  className={cn(
+                    'group relative overflow-hidden rounded-lg border bg-card transition hover:shadow-sm',
+                    checked && 'border-primary ring-2 ring-primary/30',
+                  )}
+                >
+                  <button type="button" className="block aspect-square w-full overflow-hidden border-b" onClick={() => open(f)} aria-label={f.name}>
+                    <Thumb file={f} className="transition group-hover:scale-[1.03]" />
+                  </button>
+                  {canSelect && (
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={toggle}
+                      aria-label={t.logs.selectRow}
+                      className={cn('absolute top-2 left-2 bg-background/90 shadow-sm transition', !checked && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                    />
+                  )}
+                  <div className="grid gap-0.5 px-2.5 py-2">
+                    <span className="truncate text-sm font-medium" title={f.name}>{f.name}</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs text-muted-foreground tabular-nums">{formatBytes(f.size)}</span>
+                      <div className="-mr-1.5 flex opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">{actions(f, 'icon-xs')}</div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-          />
-        </CardContent>
-      </Card>
+              )}
+            />
+          </CardContent>
+        </Card>
+      </div>
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-primary/5 backdrop-blur-[1px]">
           <div className="grid justify-items-center gap-2 text-primary">
@@ -289,6 +364,7 @@ export default function FilesPage() {
       )}
       {renaming && <RenameDialog file={renaming} onClose={() => setRenaming(null)} />}
       {previewing && <Preview file={previewing} onClose={() => setPreviewing(null)} />}
+      {moving && <MoveDialog ids={[...selected] as number[]} onClose={() => setMoving(false)} onMoved={() => setSelected(new Set())} />}
     </div>
   )
 }

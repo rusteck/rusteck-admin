@@ -44,7 +44,7 @@ export function CommandSearch() {
 
   return (
     <>
-      <Button variant="outline" size="sm" className="hidden w-52 justify-start text-muted-foreground md:flex" onClick={() => setOpen(true)}>
+      <Button variant="outline" size="sm" className="hidden w-40 justify-start text-muted-foreground md:flex xl:w-52" onClick={() => setOpen(true)}>
         <Search />
         <span className="flex-1 text-left">{t.layout.searchMenus}</span>
         <Kbd>⌘K</Kbd>

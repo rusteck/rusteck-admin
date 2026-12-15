@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
-import { Skeleton } from '@/components/ui/skeleton'
+import { ServerSkeleton, TextSkeleton } from '@/components/page-skeleton'
+import { SAMPLE_TIME } from '@/lib/format'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { fmt, useT } from '@/i18n'
@@ -95,11 +96,11 @@ export default function ServerPage() {
     <>
       <PageHeader title={t.server.title} description={t.server.description}>
         <div className="flex items-center gap-3">
-          {query.dataUpdatedAt > 0 && (
-            <span className="hidden text-xs text-muted-foreground sm:inline">
-              {fmt(t.server.updatedAt, { time: new Date(query.dataUpdatedAt).toLocaleTimeString() })}
-            </span>
-          )}
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            {query.dataUpdatedAt
+              ? <span className="reveal">{fmt(t.server.updatedAt, { time: new Date(query.dataUpdatedAt).toLocaleTimeString() })}</span>
+              : <TextSkeleton>{fmt(t.server.updatedAt, { time: SAMPLE_TIME })}</TextSkeleton>}
+          </span>
           <Label className="font-normal">
             <Switch checked={auto} onCheckedChange={setAuto} />
             {t.server.autoRefresh}
@@ -111,11 +112,9 @@ export default function ServerPage() {
       </PageHeader>
 
       {!s ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-36 rounded-xl" />)}
-        </div>
+        <ServerSkeleton />
       ) : (
-        <div className="grid gap-6">
+        <div className="reveal grid gap-6">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Kpi icon={Cpu} title={t.server.cpu} value={`${s.cpu.usage.toFixed(1)}%`} usage={s.cpu.usage} hint={`${s.cpu.brand} · ${fmt(t.server.cores, { count: s.cpu.cores })}`} />
             <Kpi icon={MemoryStick} title={t.server.memory} value={`${pct(s.memory.used, s.memory.total).toFixed(1)}%`} usage={pct(s.memory.used, s.memory.total)} hint={fmt(t.server.usedOf, { used: bytes(s.memory.used), total: bytes(s.memory.total) })} />

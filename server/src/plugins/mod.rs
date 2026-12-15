@@ -21,6 +21,12 @@ pub trait Plugin: Send + Sync + 'static {
     fn version(&self) -> &'static str;
     fn description(&self) -> &'static str;
 
+    /// The database its tables live in: an alias from `DATABASE_URL_<ALIAS>`, or `None` for the
+    /// main one. Its routes read it with [`AppState::db_for`](crate::state::AppState::db_for).
+    fn database(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Creates or upgrades the plugin's tables. Runs at every start, so it must be idempotent
     /// ([`create_table`] is).
     async fn migrate(&self, _db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -63,6 +69,18 @@ pub fn installed() -> Vec<Arc<dyn Plugin>> {
 }
 
 /// Creates an entity's table and indexes unless they exist.
+/// Adds `tenant_id` to a generated table made before it had one.
+pub async fn add_tenant_column(db: &DatabaseConnection, table: &str) -> Result<(), sea_orm::DbErr> {
+    use sea_orm::sea_query::{Alias, ColumnDef, Table};
+    use sea_orm_migration::SchemaManager;
+    let manager = SchemaManager::new(db);
+    if manager.has_column(table, "tenant_id").await? {
+        return Ok(());
+    }
+    let column = ColumnDef::new(Alias::new("tenant_id")).big_integer().not_null().default(0).to_owned();
+    manager.alter_table(Table::alter().table(Alias::new(table)).add_column(column).to_owned()).await
+}
+
 pub async fn create_table<E: EntityTrait>(db: &DatabaseConnection, entity: E) -> Result<(), sea_orm::DbErr> {
     use sea_orm::ConnectionTrait;
     let backend = db.get_database_backend();

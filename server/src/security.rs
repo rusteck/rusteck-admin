@@ -10,7 +10,8 @@ use moka::sync::Cache;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::{
-    entity::{api, jwt_blacklist, role, role_api, user, user_role},
+    entity::{api, api_token, jwt_blacklist, role, role_api, user, user_role},
+    kv::{Event, Kv},
     middleware::auth::ADMIN_ROLE,
 };
 
@@ -49,6 +50,11 @@ pub struct AuthEntry {
     pub all_role_ids: Vec<i64>,
     pub active_role_id: Option<i64>,
     pub is_admin: bool,
+    pub tenant_id: i64,
+    /// The tenant can't be used (disabled, gone, expired): why.
+    pub tenant_blocked: Option<&'static str>,
+    /// When the tenant expires (Unix seconds).
+    pub tenant_until: Option<i64>,
 }
 
 /// `(method, route template)` → API id, and role → granted API ids.
@@ -59,41 +65,109 @@ pub struct PermIndex {
 }
 
 impl PermIndex {
+    /// The id a route is registered under in `sys_apis`.
+    pub fn api_id(&self, method: &str, path: &str) -> Option<i64> {
+        self.apis.get(&(method.to_owned(), path.to_owned())).copied()
+    }
+
     pub fn allows(&self, role_ids: &[i64], method: &str, path: &str) -> bool {
         let Some(api) = self.apis.get(&(method.to_owned(), path.to_owned())) else { return false };
         role_ids.iter().any(|r| self.grants.get(r).is_some_and(|g| g.contains(api)))
     }
 }
 
-/// Short-lived caches. Entries live at most a minute, and every successful write request through
-/// the API clears the auth and permission caches, so a change applies on the next request here
-/// (and within a minute on other instances).
+/// A password reset code sent by mail (kept in [`crate::kv`] under `reset:<email>`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ResetCode {
+    pub code: String,
+    pub user_id: i64,
+    pub attempts: u8,
+}
+
+/// Failed logins of a username since `since` (Unix seconds). The window length is the lockout
+/// setting at the time of reading, so changing it applies at once.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LoginFailures {
+    pub count: u32,
+    pub since: i64,
+}
+
+/// Per-instance caches of what every request reads. Entries live at most a minute; a change
+/// through the API clears them here at once and, through [`Kv`] events, on other instances too.
 pub struct Caches {
     auth: Cache<i64, AuthEntry>,
     perms: Cache<(), Arc<PermIndex>>,
     revoked: Cache<String, bool>,
-    /// Captcha id → expected answer.
-    pub captchas: Cache<String, String>,
-    /// Lower-cased username → failed logins in the current window.
-    pub login_failures: Cache<String, u32>,
+    api_tokens: Cache<String, Option<ApiTokenEntry>>,
+    bus: Arc<Kv>,
+}
+
+/// An API token as the auth layer needs it, cached by the token's hash.
+#[derive(Clone, Debug)]
+pub struct ApiTokenEntry {
+    pub id: i64,
+    pub user_id: i64,
+    /// Unix seconds; `None` never expires.
+    pub expires_at: Option<i64>,
+    /// API ids it may call; `None` for everything its user may.
+    pub scopes: Option<Arc<HashSet<i64>>>,
+    /// Requests per minute.
+    pub rate_limit: Option<u32>,
+}
+
+impl Default for Caches {
+    fn default() -> Self {
+        Self::new(Arc::new(Kv::memory()))
+    }
 }
 
 impl Caches {
-    pub fn new(security: &Security) -> Self {
+    pub fn new(bus: Arc<Kv>) -> Self {
         let ttl = Duration::from_secs(60);
         Self {
             auth: Cache::builder().max_capacity(10_000).time_to_live(ttl).build(),
             perms: Cache::builder().max_capacity(1).time_to_live(ttl).build(),
             revoked: Cache::builder().max_capacity(100_000).time_to_live(ttl).build(),
-            captchas: Cache::builder().max_capacity(100_000).time_to_live(Duration::from_secs(300)).build(),
-            login_failures: Cache::builder().max_capacity(100_000).time_to_live(security.lockout).build(),
+            api_tokens: Cache::builder().max_capacity(10_000).time_to_live(ttl).build(),
+            bus,
         }
     }
 
-    /// Drops cached users and permissions after anything changed them.
+    /// Drops cached users and permissions after anything changed them, on every instance.
     pub fn invalidate(&self) {
+        self.invalidate_local();
+        self.bus.publish(Event::Invalidate);
+    }
+
+    /// Drops this instance's cached users, permissions and token checks.
+    pub fn invalidate_local(&self) {
         self.auth.invalidate_all();
         self.perms.invalidate_all();
+        self.revoked.invalidate_all();
+        self.api_tokens.invalidate_all();
+    }
+
+    /// The API token with this hash, if one exists (expired ones included: the caller checks).
+    pub async fn api_token(
+        &self,
+        db: &DatabaseConnection,
+        hash: &str,
+    ) -> Result<Option<ApiTokenEntry>, sea_orm::DbErr> {
+        if let Some(hit) = self.api_tokens.get(hash) {
+            return Ok(hit);
+        }
+        let found = api_token::Entity::find().filter(api_token::Column::TokenHash.eq(hash)).one(db).await?.map(|t| {
+            ApiTokenEntry {
+                id: t.id,
+                user_id: t.user_id,
+                expires_at: t.expires_at.map(|e| e.timestamp()),
+                // An unreadable list allows nothing rather than everything.
+                scopes: t.scopes.map(|s| Arc::new(serde_json::from_str(&s).unwrap_or_default())),
+                rate_limit: t.rate_limit.and_then(|r| u32::try_from(r).ok()).filter(|r| *r > 0),
+            }
+        });
+        self.api_tokens.insert(hash.to_owned(), found.clone());
+        Ok(found)
     }
 
     pub async fn auth_entry(&self, db: &DatabaseConnection, user_id: i64) -> Result<Option<AuthEntry>, sea_orm::DbErr> {
@@ -110,14 +184,20 @@ impl Caches {
             .collect();
         let active_role_id = u.active_role_id.filter(|r| all_role_ids.contains(r));
         let role_ids = active_role_id.map_or_else(|| all_role_ids.clone(), |r| vec![r]);
+        // Only the platform's admin role bypasses permissions.
         let is_admin = !role_ids.is_empty()
+            && u.tenant_id == crate::tenant::PLATFORM
             && role::Entity::find()
                 .filter(role::Column::Id.is_in(role_ids.clone()))
                 .filter(role::Column::Code.eq(ADMIN_ROLE))
                 .one(db)
                 .await?
                 .is_some();
+        let (tenant_blocked, tenant_until) = crate::tenant::standing(db, u.tenant_id).await?;
         let entry = AuthEntry {
+            tenant_id: u.tenant_id,
+            tenant_blocked,
+            tenant_until,
             username: u.username,
             enabled: u.enabled,
             token_version: u.token_version,
@@ -155,7 +235,9 @@ impl Caches {
         Ok(revoked)
     }
 
+    /// Records a revoked token here and makes other instances look it up again.
     pub fn mark_revoked(&self, jti: &str) {
         self.revoked.insert(jti.to_owned(), true);
+        self.bus.publish(Event::Invalidate);
     }
 }

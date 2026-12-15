@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, Field, PageHeader, useForm } from '@/components/common'
 import { ExportButton } from '@/components/export-button'
+import { TemplateExportMenu } from '@/components/template-export-menu'
 import { type Column, DataTable, usePaging } from '@/components/data-table'
 import { FilterSelect } from '@/components/filter-select'
 import { SearchInput } from '@/components/search-input'
@@ -15,11 +16,13 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime, useMe } from '@/lib/queries'
+import { TenantBadge, useTenants } from '@/lib/tenants'
 import type { Page, Role, User } from '@/lib/types'
 
 interface UserForm {
@@ -30,9 +33,10 @@ interface UserForm {
   phone: string
   enabled: boolean
   role_ids: number[]
+  tenant_id: number
 }
 
-const EMPTY: UserForm = { username: '', password: '', nickname: '', email: '', phone: '', enabled: true, role_ids: [] }
+const EMPTY: UserForm = { username: '', password: '', nickname: '', email: '', phone: '', enabled: true, role_ids: [], tenant_id: 0 }
 
 interface ImportResult {
   created: number
@@ -112,12 +116,15 @@ const useRoles = (enabled = true) => useQuery({ queryKey: ['roles'], queryFn: ()
 function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
   const t = useT()
   const queryClient = useQueryClient()
-  const { data: roles = [] } = useRoles()
+  const { data: allRoles = [] } = useRoles()
+  const tenants = useTenants()
   const form = useForm<UserForm>(
     user
-      ? { ...EMPTY, username: user.username, nickname: user.nickname, email: user.email ?? '', phone: user.phone ?? '', enabled: user.enabled, role_ids: user.roles.map((r) => r.id) }
+      ? { ...EMPTY, username: user.username, nickname: user.nickname, email: user.email ?? '', phone: user.phone ?? '', enabled: user.enabled, role_ids: user.roles.map((r) => r.id), tenant_id: user.tenant_id }
       : EMPTY,
   )
+  // A user holds roles of their own tenant only.
+  const roles = tenants.length === 0 ? allRoles : allRoles.filter((r) => r.tenant_id === form.value.tenant_id)
   const save = useMutation({
     mutationFn: () => (user ? api.put(`/users/${user.id}`, form.value) : api.post('/users', form.value)),
     onSuccess: () => {
@@ -158,6 +165,21 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
               <Input id="u-phone" value={form.value.phone} onChange={(e) => form.set('phone', e.target.value)} />
             </Field>
           </div>
+          {!user && tenants.length > 0 && (
+            <Field label={t.tenants.tenant}>
+              <Select
+                items={[{ value: '0', label: t.tenants.platform }, ...tenants.map((x) => ({ value: String(x.id), label: x.name }))]}
+                value={String(form.value.tenant_id)}
+                onValueChange={(v) => { form.set('tenant_id', Number(v)); form.set('role_ids', []) }}
+              >
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">{t.tenants.platform}</SelectItem>
+                  {tenants.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field label={t.users.roles}>
             <div className="flex flex-wrap gap-4">
               {roles.map((r) => (
@@ -214,6 +236,7 @@ function PasswordDialog({ user, onClose }: { user: User; onClose: () => void }) 
 }
 
 export default function UsersPage() {
+  const tenants = useTenants()
   const t = useT()
   const queryClient = useQueryClient()
   const { data: me } = useMe()
@@ -271,6 +294,7 @@ export default function UsersPage() {
         </div>
       ),
     },
+    ...(tenants.length > 0 ? [{ id: 'tenant', header: t.tenants.tenant, cell: (u: User) => <TenantBadge id={u.tenant_id} tenants={tenants} /> }] : []),
     { id: 'roles', header: t.users.roles, cell: (u) => <div className="flex flex-wrap gap-1">{u.roles.map((r) => <Badge key={r.id} variant="secondary">{r.name}</Badge>)}</div> },
     { id: 'email', header: t.users.email, cell: (u) => u.email || <span className="text-muted-foreground">–</span> },
     { id: 'phone', header: t.users.phone, cell: (u) => u.phone || <span className="text-muted-foreground">–</span>, defaultHidden: true },
@@ -358,6 +382,7 @@ export default function UsersPage() {
                   <Button variant="outline" size="sm" onClick={() => setImporting(true)}><Upload /> {t.common.import}</Button>
                 )}
                 {can('system:user:export') && <ExportButton path="/users/export" query={filters} />}
+                <TemplateExportMenu table="sys_users" query={filters} onImported={() => queryClient.invalidateQueries({ queryKey: ['users'] })} />
                 {can('system:user:create') && (
                   <Button size="sm" onClick={() => setEditing({ user: null })}>
                     <Plus /> {t.users.new}

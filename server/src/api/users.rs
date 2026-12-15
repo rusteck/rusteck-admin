@@ -50,6 +50,7 @@ pub struct UserVo {
     pub avatar: Option<String>,
     pub enabled: bool,
     pub roles: Vec<RoleBrief>,
+    pub tenant_id: i64,
     pub created_at: DateTime<FixedOffset>,
 }
 
@@ -150,6 +151,7 @@ async fn with_roles(state: &AppState, users: Vec<user::Model>) -> Result<Vec<Use
             phone: u.phone,
             avatar: u.avatar,
             enabled: u.enabled,
+            tenant_id: u.tenant_id,
             created_at: u.created_at,
         })
         .collect();
@@ -166,12 +168,20 @@ pub struct CreateUserReq {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub role_ids: Vec<i64>,
+    /// The platform may create a user in a tenant; a tenant's users always create in their own.
+    #[serde(default)]
+    pub tenant_id: Option<i64>,
 }
 
-async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, role_ids: &[i64]) -> Result<(), AppError> {
+/// Replaces a user's roles; they must belong to the user's tenant.
+async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, tenant: i64, role_ids: &[i64]) -> Result<(), AppError> {
     user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(user_id)).exec(db).await?;
     if !role_ids.is_empty() {
-        let existing = role::Entity::find().filter(role::Column::Id.is_in(role_ids.to_vec())).count(db).await?;
+        let existing = role::Entity::find()
+            .filter(role::Column::Id.is_in(role_ids.to_vec()))
+            .filter(role::Column::TenantId.eq(tenant))
+            .count(db)
+            .await?;
         if existing as usize != role_ids.len() {
             return Err(AppError::bad_request("unknown role id"));
         }
@@ -186,7 +196,11 @@ async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, role_ids: &[i64]) -
 
 /// Create user
 #[utoipa::path(post, path = "/users", tag = "users", request_body = CreateUserReq, security(("bearer" = [])))]
-async fn create_user(State(state): State<AppState>, Json(req): Json<CreateUserReq>) -> ApiResult<i64> {
+async fn create_user(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(req): Json<CreateUserReq>,
+) -> ApiResult<i64> {
     let username = req.username.trim().to_string();
     if username.is_empty() {
         return Err(AppError::bad_request("username is required"));
@@ -197,12 +211,15 @@ async fn create_user(State(state): State<AppState>, Json(req): Json<CreateUserRe
     if user::Entity::find().filter(user::Column::Username.eq(&username)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("username {username} already exists")));
     }
+    let tenant = crate::tenant::for_new(&current, req.tenant_id);
+    crate::tenant::check_room(&state.db, tenant, 1).await?;
     let mut role_ids = req.role_ids.clone();
     role_ids.sort_unstable();
     role_ids.dedup();
     let now = Utc::now();
     let txn = state.db.begin().await?;
     let created = user::ActiveModel {
+        tenant_id: Set(tenant),
         nickname: Set(if req.nickname.trim().is_empty() { username.clone() } else { req.nickname.trim().into() }),
         username: Set(username),
         password: Set(hash_password(&req.password)?),
@@ -216,7 +233,7 @@ async fn create_user(State(state): State<AppState>, Json(req): Json<CreateUserRe
     }
     .insert(&txn)
     .await?;
-    set_roles(&txn, created.id, &role_ids).await?;
+    set_roles(&txn, created.id, tenant, &role_ids).await?;
     txn.commit().await?;
     ok(created.id)
 }
@@ -246,6 +263,7 @@ async fn update_user(
     let mut role_ids = req.role_ids;
     role_ids.sort_unstable();
     role_ids.dedup();
+    let tenant = u.tenant_id;
     let txn = state.db.begin().await?;
     let mut am = u.into_active_model();
     am.nickname = Set(req.nickname.trim().to_string());
@@ -254,7 +272,7 @@ async fn update_user(
     am.enabled = Set(req.enabled);
     am.updated_at = Set(Utc::now().into());
     am.update(&txn).await?;
-    set_roles(&txn, id, &role_ids).await?;
+    set_roles(&txn, id, tenant, &role_ids).await?;
     txn.commit().await?;
     ok_empty()
 }
@@ -426,7 +444,12 @@ pub struct ImportResult {
 #[utoipa::path(post, path = "/users/import", tag = "users", security(("bearer" = [])),
     request_body(content_type = "multipart/form-data", content = String),
     responses((status = 200, body = ImportResult)))]
-async fn import_users(State(state): State<AppState>, mut form: axum::extract::Multipart) -> ApiResult<ImportResult> {
+async fn import_users(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    mut form: axum::extract::Multipart,
+) -> ApiResult<ImportResult> {
+    let tenant = crate::tenant::for_new(&current, None);
     let mut bytes = None;
     while let Some(field) = form.next_field().await.map_err(|e| AppError::bad_request(e.body_text()))? {
         if field.name() == Some("file") {
@@ -438,8 +461,13 @@ async fn import_users(State(state): State<AppState>, mut form: axum::extract::Mu
     if rows.first().is_some_and(|r| !r.contains_key("username")) {
         return Err(AppError::bad_request("the first row must hold column names; download the template"));
     }
-    let roles: HashMap<String, i64> =
-        role::Entity::find().all(&state.db).await?.into_iter().map(|r| (r.code, r.id)).collect();
+    let roles: HashMap<String, i64> = role::Entity::find()
+        .filter(role::Column::TenantId.eq(tenant))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|r| (r.code, r.id))
+        .collect();
     let mut result = ImportResult { created: 0, skipped: 0, errors: Vec::new() };
     for row in rows {
         let line: usize = row["#"].parse().unwrap_or(0);
@@ -476,8 +504,13 @@ async fn import_users(State(state): State<AppState>, mut form: axum::extract::Mu
         let enabled = !matches!(get("enabled").to_lowercase().as_str(), "no" | "false" | "0" | "否" | "禁用");
         let nickname = Some(get("nickname")).filter(|n| !n.is_empty()).unwrap_or_else(|| username.clone());
         let now = Utc::now();
+        if crate::tenant::check_room(&state.db, tenant, 1).await.is_err() {
+            result.errors.push(fail(format!("{username}: the organization has reached its user limit")));
+            continue;
+        }
         let txn = state.db.begin().await?;
         let created = user::ActiveModel {
+            tenant_id: Set(tenant),
             username: Set(username),
             password: Set(hash_password(&password)?),
             nickname: Set(nickname),
@@ -490,7 +523,7 @@ async fn import_users(State(state): State<AppState>, mut form: axum::extract::Mu
         }
         .insert(&txn)
         .await?;
-        set_roles(&txn, created.id, &role_ids).await?;
+        set_roles(&txn, created.id, tenant, &role_ids).await?;
         txn.commit().await?;
         result.created += 1;
     }

@@ -257,7 +257,7 @@ export default function DictsPage() {
                   onClick={() => setSelectedId(d.id)}
                   onKeyDown={(e) => e.key === 'Enter' && setSelectedId(d.id)}
                   className={cn(
-                    'group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-3 py-2 text-sm transition hover:bg-muted/60',
+                    'reveal group flex cursor-pointer items-center gap-3 rounded-md border border-transparent px-3 py-2 text-sm transition hover:bg-muted/60',
                     selected?.id === d.id && 'border-primary/30 bg-primary/5',
                   )}
                 >

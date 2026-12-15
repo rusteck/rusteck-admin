@@ -42,12 +42,14 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   const token = useAuth.getState().token
   if (token) headers.Authorization = `Bearer ${token}`
   const form = body instanceof FormData
-  if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
+  const blob = body instanceof Blob
+  if (blob) headers['Content-Type'] = 'application/octet-stream'
+  else if (body !== undefined && !form) headers['Content-Type'] = 'application/json'
 
   const res = await fetch(`/api${path}${queryString(query)}`, {
     method,
     headers,
-    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+    body: body === undefined ? undefined : form || blob ? body : JSON.stringify(body),
   })
   const json = await res.json().catch(() => null)
   if (!res.ok || json?.code !== 0) {

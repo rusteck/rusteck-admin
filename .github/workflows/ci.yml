@@ -52,6 +52,11 @@ jobs:
         ports: ["3306:3306"]
         options: >-
           --health-cmd "mysqladmin ping -prusteck" --health-interval 2s --health-retries 60
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
     defaults:
       run:
         working-directory: server
@@ -61,9 +66,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-      - run: cargo test --test rbac
+      - run: cargo test
         env:
           TEST_DATABASE_URL: ${{ matrix.url }}
+          TEST_REDIS_URL: redis://127.0.0.1:6379
 
   web:
     runs-on: ubuntu-latest
@@ -83,4 +89,5 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm test
       - run: pnpm build

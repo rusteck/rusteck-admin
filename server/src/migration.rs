@@ -20,6 +20,14 @@ impl MigratorTrait for Migrator {
             Box::new(DataScope),
             Box::new(MenuOptions),
             Box::new(Jobs),
+            Box::new(ApiTokens),
+            Box::new(ErrorLogs),
+            Box::new(FileCategories),
+            Box::new(ExportTemplates),
+            Box::new(ExportTemplateRoles),
+            Box::new(TokenScopes),
+            Box::new(Forms),
+            Box::new(Tenants),
         ]
     }
 }
@@ -325,5 +333,227 @@ impl MigrationTrait for Jobs {
             manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
         }
         Ok(())
+    }
+}
+
+/// Long-lived API tokens.
+struct ApiTokens;
+
+impl MigrationName for ApiTokens {
+    fn name(&self) -> &str {
+        "m20261220_000001_api_tokens"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ApiTokens {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, api_token::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_api_tokens")).if_exists().to_owned()).await
+    }
+}
+
+/// Server errors and panics, for the error log page.
+struct ErrorLogs;
+
+impl MigrationName for ErrorLogs {
+    fn name(&self) -> &str {
+        "m20261220_000002_error_logs"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ErrorLogs {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, error_log::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_error_logs")).if_exists().to_owned()).await
+    }
+}
+
+/// Media library categories, and each file's category.
+struct FileCategories;
+
+impl MigrationName for FileCategories {
+    fn name(&self) -> &str {
+        "m20261220_000003_file_categories"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for FileCategories {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, file_category::Entity).await?;
+        // New installs already have the column and its index (from the entity); MySQL has no
+        // `CREATE INDEX IF NOT EXISTS`, so only an older table gets them here.
+        if manager.has_column("sys_files", "category_id").await? {
+            return Ok(());
+        }
+        add_column_if_missing(
+            manager,
+            "sys_files",
+            ColumnDef::new(Alias::new("category_id")).big_integer().null().to_owned(),
+        )
+        .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .if_not_exists()
+                    .name("idx-sys_files-category_id")
+                    .table(Alias::new("sys_files"))
+                    .col(Alias::new("category_id"))
+                    .to_owned(),
+            )
+            .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_file_categories")).if_exists().to_owned()).await?;
+        manager
+            .alter_table(
+                Table::alter().table(Alias::new("sys_files")).drop_column(Alias::new("category_id")).to_owned(),
+            )
+            .await
+    }
+}
+
+/// Configurable spreadsheet export/import layouts.
+struct ExportTemplates;
+
+impl MigrationName for ExportTemplates {
+    fn name(&self) -> &str {
+        "m20261220_000004_export_templates"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ExportTemplates {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, export_template::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_export_templates")).if_exists().to_owned()).await
+    }
+}
+
+/// Per-template role restriction, for tables created before it.
+struct ExportTemplateRoles;
+
+impl MigrationName for ExportTemplateRoles {
+    fn name(&self) -> &str {
+        "m20261221_000001_export_template_roles"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ExportTemplateRoles {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        add_column_if_missing(
+            manager,
+            "sys_export_templates",
+            ColumnDef::new(Alias::new("role_ids")).string_len(2000).not_null().default("[]").to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter().table(Alias::new("sys_export_templates")).drop_column(Alias::new("role_ids")).to_owned(),
+            )
+            .await
+    }
+}
+
+/// API token scopes and rate limits, for tables created before them.
+struct TokenScopes;
+
+impl MigrationName for TokenScopes {
+    fn name(&self) -> &str {
+        "m20261221_000002_token_scopes"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for TokenScopes {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        add_column_if_missing(manager, "sys_api_tokens", ColumnDef::new(Alias::new("scopes")).text().null().to_owned())
+            .await?;
+        add_column_if_missing(
+            manager,
+            "sys_api_tokens",
+            ColumnDef::new(Alias::new("rate_limit")).integer().null().to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["scopes", "rate_limit"] {
+            manager
+                .alter_table(
+                    Table::alter().table(Alias::new("sys_api_tokens")).drop_column(Alias::new(column)).to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+/// Form designer: forms and their answers.
+struct Forms;
+
+impl MigrationName for Forms {
+    fn name(&self) -> &str {
+        "m20261221_000003_forms"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Forms {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, form::Entity).await?;
+        create(manager, form_submission::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_form_submissions", "sys_forms"] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Multi-tenancy: tenants, and the tenant owning users, roles and forms.
+struct Tenants;
+
+impl MigrationName for Tenants {
+    fn name(&self) -> &str {
+        "m20261222_000001_tenants"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Tenants {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, tenant::Entity).await?;
+        for table in ["sys_users", "sys_roles", "sys_forms"] {
+            add_column_if_missing(
+                manager,
+                table,
+                ColumnDef::new(Alias::new("tenant_id")).big_integer().not_null().default(0).to_owned(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.drop_table(Table::drop().table(Alias::new("sys_tenants")).if_exists().to_owned()).await
     }
 }

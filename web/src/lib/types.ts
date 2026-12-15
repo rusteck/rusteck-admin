@@ -26,6 +26,9 @@ export interface Me {
   /** Page to open after sign-in. */
   home: string
   is_admin: boolean
+  /** 0 for the platform. */
+  tenant_id: number
+  tenant_name: string | null
   /** Button codes granted to this user (admins get all). */
   permissions: string[]
 }
@@ -61,6 +64,7 @@ export interface User {
   avatar: string | null
   enabled: boolean
   roles: RoleBrief[]
+  tenant_id: number
   created_at: string
 }
 
@@ -74,6 +78,7 @@ export interface Role {
   data_scope: DataScope
   home_path: string
   user_count: number
+  tenant_id: number
   created_at: string
 }
 

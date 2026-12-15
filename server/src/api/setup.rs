@@ -31,6 +31,10 @@ pub struct SetupStatus {
     /// `sqlite`, `postgres` or `mysql`.
     pub database: String,
     pub version: String,
+    /// `POST /setup` must carry the server's setup token.
+    pub token_required: bool,
+    /// No database is configured yet (always false here: see [`crate::dbsetup`]).
+    pub database_required: bool,
 }
 
 /// Whether the first-run wizard is pending
@@ -45,6 +49,8 @@ async fn status(State(state): State<AppState>) -> ApiResult<SetupStatus> {
         required: super::params::get(&state.db, INITIALIZED).await?.as_deref() == Some("false"),
         database: database.into(),
         version: env!("CARGO_PKG_VERSION").into(),
+        token_required: state.setup_token.is_some(),
+        database_required: false,
     })
 }
 
@@ -57,11 +63,24 @@ pub struct SetupReq {
     pub email: Option<String>,
     /// Keep the `demo` account.
     pub keep_demo: bool,
+    /// The setup token from the server log or `SETUP_TOKEN`.
+    #[serde(default)]
+    pub token: String,
+}
+
+/// Equal-length comparison that doesn't stop at the first difference.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 /// Finish the first-run wizard (only while it is pending)
 #[utoipa::path(post, path = "/setup", tag = "setup", request_body = SetupReq)]
 async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> ApiResult<()> {
+    if let Some(expected) = state.setup_token.as_deref()
+        && !same(req.token.trim(), expected)
+    {
+        return Err(AppError::Forbidden("wrong setup token: see the server log or SETUP_TOKEN".into()));
+    }
     let username = req.username.trim();
     if username.len() < 3 || !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-') {
         return Err(AppError::bad_request("username: at least 3 letters, digits, _ . or -"));
