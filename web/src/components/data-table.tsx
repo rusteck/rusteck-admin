@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Columns3, LayoutGrid, List, Rows3, RotateCw, X } from 'lucide-react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { fmt, useT } from '@/i18n'
+import { childSizes, rememberTableShape, tableShape } from '@/lib/table-shape'
 import { cn } from '@/lib/utils'
 
 export interface Column<T> {
@@ -98,11 +99,27 @@ export function DataTable<T>({
     selection.onChange(next)
   }
   const colSpan = shown.length + (selection ? 1 : 0)
+  const shape = tableShape(id)
+  const root = useRef<HTMLDivElement>(null)
+  // Remember how the loaded table looks so the next placeholder takes the same space.
+  const count = rows?.length ?? 0
+  useLayoutEffect(() => {
+    if (loading || !count || !id || !root.current || selection?.selected.size) return
+    const bar = root.current.querySelector('[data-table-toolbar]')
+    if (!bar?.lastElementChild) return
+    const left = childSizes(bar).slice(0, -1)
+    const right = childSizes(bar.lastElementChild)
+    const tiles = grid && view === 'grid'
+    const row = root.current.querySelector('tbody tr')
+    if (!tiles && !row) return
+    const rowHeight = row ? Math.round(row.getBoundingClientRect().height * 2) / 2 : 0
+    rememberTableShape(id, { rows: tiles ? 0 : count, rowHeight, pagination: !!pagination, bar: { left, right } })
+  })
   const cellPad = density === 'compact' ? 'py-1.5' : 'py-3'
 
   return (
-    <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="grid gap-3" ref={root}>
+      <div className="flex flex-wrap items-center gap-2" data-table-toolbar>
         {selection && selection.selected.size > 0 ? (
           <div className="flex h-8 items-center gap-2 rounded-md bg-primary/10 px-3 text-sm animate-in fade-in-0">
             <span className="font-medium">{fmt(t.common.selected, { count: selection.selected.size })}</span>
@@ -185,7 +202,7 @@ export function DataTable<T>({
           )}
           {rows?.map((row) => {
             const key = rowKey(row)
-            return <div key={key}>{grid(row, { checked: selection?.selected.has(key) ?? false, toggle: (on) => toggle([key], on) })}</div>
+            return <div key={key} className="reveal">{grid(row, { checked: selection?.selected.has(key) ?? false, toggle: (on) => toggle([key], on) })}</div>
           })}
         </div>
       ) : (
@@ -210,9 +227,12 @@ export function DataTable<T>({
           </TableHeader>
           <TableBody>
             {loading && !rows?.length &&
-              Array.from({ length: 5 }, (_, i) => (
-                <TableRow key={i}>
-                  <TableCell colSpan={colSpan}><Skeleton className="h-5 w-full" /></TableCell>
+              Array.from({ length: shape.rows }, (_, i) => (
+                <TableRow key={i} style={{ height: shape.rowHeight }}>
+                  {selection && <TableCell><Skeleton className="size-4" /></TableCell>}
+                  {shown.map((c, j) => (
+                    <TableCell key={c.id}><Skeleton className="h-4" style={{ width: `${[70, 55, 80, 45, 60][(i + j) % 5]}%` }} /></TableCell>
+                  ))}
                 </TableRow>
               ))}
             {!loading && !rows?.length && (
@@ -227,7 +247,7 @@ export function DataTable<T>({
                 <TableRow
                   key={key}
                   data-state={checked ? 'selected' : undefined}
-                  className={cn(onRowClick && 'cursor-pointer')}
+                  className={cn('reveal', onRowClick && 'cursor-pointer')}
                   onClick={onRowClick ? () => onRowClick(row) : undefined}
                 >
                   {selection && (

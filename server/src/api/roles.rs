@@ -16,8 +16,9 @@ use crate::{
     datascope,
     entity::{api, menu, role, role_api, role_data_role, role_menu, user, user_role},
     error::{ApiResult, AppError, ok, ok_empty},
-    middleware::auth::ADMIN_ROLE,
+    middleware::{CurrentUser, auth::ADMIN_ROLE},
     state::AppState,
+    tenant,
 };
 
 pub fn routes() -> OpenApiRouter<AppState> {
@@ -38,14 +39,19 @@ pub struct RoleVo {
     pub data_scope: String,
     pub home_path: String,
     pub user_count: u64,
+    pub tenant_id: i64,
     pub created_at: DateTime<FixedOffset>,
 }
 
 /// List roles
 #[utoipa::path(get, path = "/roles", tag = "roles", security(("bearer" = [])),
     responses((status = 200, body = Vec<RoleVo>)))]
-async fn list_roles(State(state): State<AppState>) -> ApiResult<Vec<RoleVo>> {
-    let roles = role::Entity::find().order_by_asc(role::Column::Id).all(&state.db).await?;
+async fn list_roles(State(state): State<AppState>, current: CurrentUser) -> ApiResult<Vec<RoleVo>> {
+    let mut query = role::Entity::find().order_by_asc(role::Column::Id);
+    if let Some(t) = tenant::scope(&current) {
+        query = query.filter(role::Column::TenantId.eq(t));
+    }
+    let roles = query.all(&state.db).await?;
     let mut list = Vec::with_capacity(roles.len());
     for r in roles {
         let user_count = user_role::Entity::find().filter(user_role::Column::RoleId.eq(r.id)).count(&state.db).await?;
@@ -57,6 +63,7 @@ async fn list_roles(State(state): State<AppState>) -> ApiResult<Vec<RoleVo>> {
             data_scope: r.data_scope,
             home_path: r.home_path,
             user_count,
+            tenant_id: r.tenant_id,
             created_at: r.created_at,
         });
     }
@@ -70,6 +77,9 @@ pub struct RoleReq {
     pub description: Option<String>,
     /// Page opened after sign-in; defaults to `/dashboard`.
     pub home_path: Option<String>,
+    /// For the platform: create the role in this tenant.
+    #[serde(default)]
+    pub tenant_id: Option<i64>,
 }
 
 fn home_path(req: &RoleReq) -> Result<String, AppError> {
@@ -92,13 +102,18 @@ impl RoleReq {
 
 /// Create role
 #[utoipa::path(post, path = "/roles", tag = "roles", request_body = RoleReq, security(("bearer" = [])))]
-async fn create_role(State(state): State<AppState>, Json(req): Json<RoleReq>) -> ApiResult<i64> {
+async fn create_role(State(state): State<AppState>, current: CurrentUser, Json(req): Json<RoleReq>) -> ApiResult<i64> {
     let (name, code) = req.validate()?;
+    let tenant_id = tenant::for_new(&current, req.tenant_id);
+    if tenant_id != tenant::PLATFORM && code == ADMIN_ROLE {
+        return Err(AppError::Conflict(format!("role code {code} already exists")));
+    }
     if role::Entity::find().filter(role::Column::Code.eq(&code)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("role code {code} already exists")));
     }
     let now = Utc::now();
     let created = role::ActiveModel {
+        tenant_id: Set(tenant_id),
         name: Set(name),
         code: Set(code),
         description: Set(super::users::non_empty(req.description.clone())),
@@ -113,15 +128,23 @@ async fn create_role(State(state): State<AppState>, Json(req): Json<RoleReq>) ->
     ok(created.id)
 }
 
-async fn find_role(state: &AppState, id: i64) -> Result<role::Model, AppError> {
-    role::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("role"))
+/// A role the caller may manage: one of their tenant's (any, for the platform).
+async fn find_role(state: &AppState, current: &CurrentUser, id: i64) -> Result<role::Model, AppError> {
+    let r = role::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("role"))?;
+    tenant::ensure_own(current, r.tenant_id, "role")?;
+    Ok(r)
 }
 
 /// Update role
 #[utoipa::path(put, path = "/roles/{id}", tag = "roles", request_body = RoleReq, security(("bearer" = [])))]
-async fn update_role(State(state): State<AppState>, Path(id): Path<i64>, Json(req): Json<RoleReq>) -> ApiResult<()> {
+async fn update_role(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<i64>,
+    Json(req): Json<RoleReq>,
+) -> ApiResult<()> {
     let (name, code) = req.validate()?;
-    let r = find_role(&state, id).await?;
+    let r = find_role(&state, &current, id).await?;
     if r.code == ADMIN_ROLE && code != ADMIN_ROLE {
         return Err(AppError::bad_request("the admin role's code cannot be changed"));
     }
@@ -145,8 +168,8 @@ async fn update_role(State(state): State<AppState>, Path(id): Path<i64>, Json(re
 
 /// Delete role
 #[utoipa::path(delete, path = "/roles/{id}", tag = "roles", security(("bearer" = [])))]
-async fn delete_role(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<()> {
-    let r = find_role(&state, id).await?;
+async fn delete_role(State(state): State<AppState>, current: CurrentUser, Path(id): Path<i64>) -> ApiResult<()> {
+    let r = find_role(&state, &current, id).await?;
     if r.code == ADMIN_ROLE {
         return Err(AppError::bad_request("the admin role cannot be deleted"));
     }
@@ -175,8 +198,12 @@ async fn delete_role(State(state): State<AppState>, Path(id): Path<i64>) -> ApiR
 /// Menu ids granted to a role
 #[utoipa::path(get, path = "/roles/{id}/menus", tag = "roles", security(("bearer" = [])),
     responses((status = 200, body = Vec<i64>)))]
-async fn get_role_menus(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Vec<i64>> {
-    find_role(&state, id).await?;
+async fn get_role_menus(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Vec<i64>> {
+    find_role(&state, &current, id).await?;
     let ids = role_menu::Entity::find()
         .filter(role_menu::Column::RoleId.eq(id))
         .all(&state.db)
@@ -191,10 +218,11 @@ async fn get_role_menus(State(state): State<AppState>, Path(id): Path<i64>) -> A
 #[utoipa::path(put, path = "/roles/{id}/menus", tag = "roles", request_body = IdsBody, security(("bearer" = [])))]
 async fn set_role_menus(
     State(state): State<AppState>,
+    current: CurrentUser,
     Path(id): Path<i64>,
     Json(body): Json<IdsBody>,
 ) -> ApiResult<()> {
-    find_role(&state, id).await?;
+    find_role(&state, &current, id).await?;
     let mut ids = body.ids;
     ids.sort_unstable();
     ids.dedup();
@@ -203,6 +231,11 @@ async fn set_role_menus(
             != ids.len()
     {
         return Err(AppError::bad_request("unknown menu id"));
+    }
+    if let Some((menus, _)) = tenant::grantable(&state.db, &current).await?
+        && ids.iter().any(|m| !menus.contains(m))
+    {
+        return Err(AppError::Forbidden("you can grant only menus you have yourself".into()));
     }
     let txn = state.db.begin().await?;
     role_menu::Entity::delete_many().filter(role_menu::Column::RoleId.eq(id)).exec(&txn).await?;
@@ -220,8 +253,12 @@ async fn set_role_menus(
 /// API ids granted to a role
 #[utoipa::path(get, path = "/roles/{id}/apis", tag = "roles", security(("bearer" = [])),
     responses((status = 200, body = Vec<i64>)))]
-async fn get_role_apis(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<Vec<i64>> {
-    find_role(&state, id).await?;
+async fn get_role_apis(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Vec<i64>> {
+    find_role(&state, &current, id).await?;
     let ids = role_api::Entity::find()
         .filter(role_api::Column::RoleId.eq(id))
         .all(&state.db)
@@ -234,8 +271,13 @@ async fn get_role_apis(State(state): State<AppState>, Path(id): Path<i64>) -> Ap
 
 /// Replace the APIs granted to a role
 #[utoipa::path(put, path = "/roles/{id}/apis", tag = "roles", request_body = IdsBody, security(("bearer" = [])))]
-async fn set_role_apis(State(state): State<AppState>, Path(id): Path<i64>, Json(body): Json<IdsBody>) -> ApiResult<()> {
-    find_role(&state, id).await?;
+async fn set_role_apis(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<i64>,
+    Json(body): Json<IdsBody>,
+) -> ApiResult<()> {
+    find_role(&state, &current, id).await?;
     let mut ids = body.ids;
     ids.sort_unstable();
     ids.dedup();
@@ -243,6 +285,11 @@ async fn set_role_apis(State(state): State<AppState>, Path(id): Path<i64>, Json(
         && api::Entity::find().filter(api::Column::Id.is_in(ids.clone())).count(&state.db).await? as usize != ids.len()
     {
         return Err(AppError::bad_request("unknown api id"));
+    }
+    if let Some((_, apis)) = tenant::grantable(&state.db, &current).await?
+        && ids.iter().any(|a| !apis.contains(a))
+    {
+        return Err(AppError::Forbidden("you can grant only APIs you have yourself".into()));
     }
     let txn = state.db.begin().await?;
     role_api::Entity::delete_many().filter(role_api::Column::RoleId.eq(id)).exec(&txn).await?;
@@ -269,8 +316,12 @@ pub struct DataScopeBody {
 /// Data scope of a role
 #[utoipa::path(get, path = "/roles/{id}/data-scope", tag = "roles", security(("bearer" = [])),
     responses((status = 200, body = DataScopeBody)))]
-async fn get_data_scope(State(state): State<AppState>, Path(id): Path<i64>) -> ApiResult<DataScopeBody> {
-    let r = find_role(&state, id).await?;
+async fn get_data_scope(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<i64>,
+) -> ApiResult<DataScopeBody> {
+    let r = find_role(&state, &current, id).await?;
     let role_ids = role_data_role::Entity::find()
         .filter(role_data_role::Column::RoleId.eq(id))
         .all(&state.db)
@@ -285,10 +336,11 @@ async fn get_data_scope(State(state): State<AppState>, Path(id): Path<i64>) -> A
 #[utoipa::path(put, path = "/roles/{id}/data-scope", tag = "roles", request_body = DataScopeBody, security(("bearer" = [])))]
 async fn set_data_scope(
     State(state): State<AppState>,
+    current: CurrentUser,
     Path(id): Path<i64>,
     Json(body): Json<DataScopeBody>,
 ) -> ApiResult<()> {
-    let r = find_role(&state, id).await?;
+    let r = find_role(&state, &current, id).await?;
     if !datascope::SCOPES.contains(&body.scope.as_str()) {
         return Err(AppError::bad_request("scope must be all, roles or self"));
     }
@@ -296,7 +348,11 @@ async fn set_data_scope(
     ids.sort_unstable();
     ids.dedup();
     if !ids.is_empty()
-        && role::Entity::find().filter(role::Column::Id.is_in(ids.clone())).count(&state.db).await? as usize
+        && role::Entity::find()
+            .filter(role::Column::Id.is_in(ids.clone()))
+            .filter(role::Column::TenantId.eq(r.tenant_id))
+            .count(&state.db)
+            .await? as usize
             != ids.len()
     {
         return Err(AppError::bad_request("unknown role id"));

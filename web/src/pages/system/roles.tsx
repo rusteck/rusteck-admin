@@ -19,6 +19,7 @@ import { api } from '@/lib/api'
 import { usePermission } from '@/lib/permission'
 import { MenuIcon } from '@/lib/icons'
 import { errorMessage, flattenMenus, formatTime, isPage } from '@/lib/queries'
+import { TenantBadge, useTenants } from '@/lib/tenants'
 import type { Api, DataScope, MenuNode, Page, Role } from '@/lib/types'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
@@ -260,6 +261,7 @@ function PermissionEditor({
 }
 
 export default function RolesPage() {
+  const tenants = useTenants()
   const t = useT()
   const queryClient = useQueryClient()
   const can = usePermission()
@@ -285,6 +287,7 @@ export default function RolesPage() {
       cell: (r) => <Badge variant={r.data_scope === 'all' ? 'secondary' : 'outline'}>{t.roles.scopes[r.data_scope]}</Badge>,
     },
     { id: 'home', header: t.roles.homePath, defaultHidden: true, cell: (r) => <code className="font-mono text-xs">{r.home_path}</code> },
+    ...(tenants.length > 0 ? [{ id: 'tenant', header: t.tenants.tenant, cell: (r: Role) => <TenantBadge id={r.tenant_id} tenants={tenants} /> }] : []),
     { id: 'users', header: t.roles.users, cell: (r) => <Badge variant="secondary" className="tabular-nums">{r.user_count}</Badge> },
     { id: 'created', header: t.common.created, cell: (r) => <span className="text-muted-foreground">{formatTime(r.created_at)}</span> },
     {

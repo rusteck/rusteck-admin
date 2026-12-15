@@ -105,14 +105,24 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
   )
 }
 
+/** Pages the router serves that no menu lists. */
+const ROUTES_OUTSIDE_MENU = ['/profile']
+
 /** Visited pages as tabs (right-click for more). Kept for this browser tab's session. */
 export function TabsBar() {
   const t = useT()
   const { pathname } = useLocation()
   const tabs = useTabs((s) => s.tabs)
   const actions = useTabActions(pathname)
-  const { data: menus = [] } = useMyMenus()
+  const { data: menus = [], isSuccess, isPlaceholderData } = useMyMenus()
   const icons = new Map(flattenMenus(menus).map((m) => [m.path, m.icon]))
+  // Pages removed from the menu (or no longer granted) leave no stale tab behind.
+  useEffect(() => {
+    if (!isSuccess || isPlaceholderData) return
+    const known = new Set(flattenMenus(menus).map((m) => m.path))
+    const stale = useTabs.getState().tabs.filter((t) => !known.has(t.path) && !ROUTES_OUTSIDE_MENU.includes(t.path) && t.path !== pathname)
+    if (stale.length) useTabs.getState().close(stale.map((t) => t.path), pathname)
+  }, [isSuccess, isPlaceholderData, menus, pathname])
   return (
     <div className="flex h-10 shrink-0 items-end gap-1 border-b bg-muted/40 px-2">
       <div role="tablist" className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto pt-1.5 [scrollbar-width:none]">

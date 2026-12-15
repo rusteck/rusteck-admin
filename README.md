@@ -19,19 +19,53 @@ built with **Rust (Axum + SeaORM)** on the back end and **React + shadcn/ui** on
   users with several roles switch between them, each with its own home page.
 - **Operation and login logs**: every write request with masked request/response bodies; every
   sign-in attempt. Both filterable and exportable.
+- **Error log**: every 500 and panic is recorded with its request and user (callers only see a
+  generic message) and can be marked resolved with a note.
+- **API tokens**: long-lived `rtk_…` tokens for scripts, acting as a chosen user with that user's
+  roles; shown once, stored hashed, revoked at once. A token can't mint tokens or change passwords.
+  A token can be limited to chosen APIs and to so many requests a minute (shared across instances).
+- **Multi-tenancy**: organizations share one installation and one set of tables (`tenant_id`).
+  Each tenant gets an admin role and first user, an optional user limit and end date; its users
+  see only their tenant's users, roles, forms, files, logs and generated records, can't call the
+  routes that run the installation, and can grant roles only what they hold. Platform users see
+  every tenant. Disabling or expiring a tenant signs its users out at once.
+- **Form designer**: drag fields (text, number, choices from a list or a dictionary, switch, date,
+  sections…) onto a canvas, set required/limits/width, preview, and share `/f/<key>`; answers are
+  checked on the server, listed, and exported to Excel.
+- **AI assist**: "Generate with AI" drafts a form or a code generator module from a sentence. Claude
+  by default (`ANTHROPIC_API_KEY`, structured JSON output), or any OpenAI-compatible endpoint;
+  answers are validated like hand-made ones and retried once with the error.
+- **MCP server**: `POST /api/mcp` lets AI clients (Claude Code, Claude Desktop…) list and call the
+  admin API with an API token, under that user's permissions, token scopes and rate limit.
 - **Code generator**: describe a table (or pick an existing one) and get a plugin with entity, CRUD
-  API, menu, button permissions and a list page with search and a form. Preview it, or write it into
-  the checkout; generated plugins can be removed again.
+  API, menu, button permissions and a list page with search and a form. Fields can be filters (exact,
+  contains or range), reference another generated table (a select in the form, its label in the
+  list) and the list exports to Excel. Preview it, or write it into the checkout; removing a
+  generated plugin also clears its menus, APIs and, if asked, its table. Its templates can be
+  overridden per project from the UI (kept in `server/codegen-templates/`), extra files can be
+  generated from your own templates, and a module can keep its table in another database.
 - **Plugins**: a `Plugin` trait bundles tables, routes, menus, seed data and job handlers;
   front-end pages and UI slots (e.g. the dashboard) are picked up by folder. `notice` is the example.
+  A plugin can be packed as a zip and imported into another checkout from the UI.
 - **Scheduled jobs**: cron schedules (seconds optional), run now, run history, handlers from code.
 - **Dictionaries and parameters**: enum values with colored tags for forms and tables; key/value
   settings, some public (site name, footer).
-- **Media library**: uploads with type allowlist and size limit, grid/list view, avatars.
-- **Excel import/export** for users and logs.
+- **Media library**: uploads with type allowlist and size limit, grid/list view, avatars, nested
+  categories with batch move; local disk or any S3-compatible bucket; large files go up in
+  resumable chunks.
+- **Excel import/export** for users and logs, and **export templates**: pick any table's columns,
+  headers, filters and sort order in the UI, export through it and import in the same layout
+  (secrets such as password hashes are never offered). Templates show up in the matching business
+  pages (users, generated modules) and can be limited to some roles.
+- **Several instances**: with `REDIS_URL`, captchas, login failures and reset codes are shared and
+  permission or settings changes reach every instance at once; scheduled jobs run once.
 - **Security**: captcha after failed logins, account lockout, token revocation on logout and
-  password change, optional single sign-in.
-- **First-run wizard**: replaces the default admin credentials and names the site.
+  password change, optional single sign-in, password reset by mailed code (with SMTP set up).
+- **First-run wizard**: replaces the default admin credentials and names the site, guarded by a
+  setup token from the server log.
+- **System settings**: captcha and lockout thresholds, single sign-in, session length and upload
+  limit change from the UI and apply at once; a mail test; menus, dictionaries and parameters move
+  between environments as one JSON file (with a dry-run preview before import).
 - **Menus**: external links, embedded pages (iframe), route query, keep-alive pages.
 - **Admin UI**: dashboard with write activity, tabs for visited pages (right-click to close others),
   ⌘K page search, breadcrumbs, light/dark theme, accent colors, English / 简体中文, and tables with
@@ -50,6 +84,7 @@ built with **Rust (Axum + SeaORM)** on the back end and **React + shadcn/ui** on
 | ![Plugins](docs/screenshots/plugins.png) | ![Files](docs/screenshots/files.png) |
 | ![Dictionaries](docs/screenshots/dicts.png) | ![Operation logs](docs/screenshots/logs.png) |
 | ![Server monitor](docs/screenshots/server.png) | ![Dark theme](docs/screenshots/dashboard-dark.png) |
+| ![System settings](docs/screenshots/settings.png) | ![Login](docs/screenshots/login.png) |
 
 ## Stack
 
@@ -68,8 +103,9 @@ docker build -t rusteck-admin .
 docker run --rm -p 8080:8080 -v rusteck-data:/data rusteck-admin
 ```
 
-Open http://localhost:8080 and sign in with **admin / 123456**. The image uses SQLite in the `/data`
-volume, so nothing else is needed. Set `JWT_SECRET` to keep sessions across restarts, and
+Open http://localhost:8080: the first visit runs the setup wizard, which asks for the setup token
+the server prints on start (`docker logs <container>`, the line with `/setup?token=`). The image uses
+SQLite in the `/data` volume, so nothing else is needed. Set `JWT_SECRET` to keep sessions across restarts, and
 `DATABASE_URL` to use PostgreSQL or MySQL instead.
 
 ## Development setup
@@ -79,6 +115,8 @@ Requires Rust (stable), Node 24 + pnpm, and Docker (for PostgreSQL).
 ```bash
 docker compose up -d
 ```
+
+Add `--profile redis` to also start Redis, for trying `REDIS_URL` and several instances.
 
 ```bash
 cd server && cp .env.example .env && cargo run
@@ -90,7 +128,9 @@ cd web && pnpm install && pnpm dev
 
 Open http://localhost:5173 and sign in with **admin / 123456** (everything) or **demo / 123456**
 (dashboard and profile only). The first start creates the tables and these accounts, and the login page
-sends you to a setup wizard that replaces the default admin password (and can drop `demo`).
+sends you to a setup wizard that replaces the default admin password (and can drop `demo`). The
+wizard asks for the setup token from the server log, so only whoever runs the server can claim the
+admin account.
 
 API docs: http://localhost:8080/swagger-ui
 
@@ -113,16 +153,31 @@ Environment variables (or `server/.env`):
 
 | Variable | Default | |
 |---|---|---|
-| `DATABASE_URL` | `postgres://rusteck:rusteck@localhost:5432/rusteck` | `mysql://…` and `sqlite://…` also work |
+| `DATABASE_URL` | unset | `postgres://…`, `mysql://…` or `sqlite://…`. Unset (and nothing saved in `DATABASE_FILE`): the server starts in **database setup** mode and `/setup` lets you pick one in the browser — test the connection, create the database, save |
+| `DATABASE_FILE` | `data/database.url` | where a database chosen in the browser is saved; `DATABASE_URL` wins when both are set |
+| `DATABASE_URL_<ALIAS>` | unset | more databases, e.g. `DATABASE_URL_REPORTS`; a generated module (or any plugin's `database()`) can keep its tables there |
 | `SERVER_ADDR` | `0.0.0.0:8080` | |
 | `JWT_SECRET` | random per start (warns) | **set this in production**; unset means sessions end on restart |
 | `JWT_EXPIRE_HOURS` | `24` | |
 | `STATIC_DIR` | unset | serve the built front end from `/` |
-| `UPLOAD_DIR` / `UPLOAD_MAX_MB` | `uploads` / `10` | media library storage and size limit |
+| `UPLOAD_DIR` / `UPLOAD_MAX_MB` | `uploads` / `10` | media library storage and size limit (the limit can also be changed under System Settings) |
+| `STORAGE` | `local` | `s3` keeps uploads in any S3-compatible bucket (AWS S3, MinIO, RustFS, Cloudflare R2, Aliyun OSS, Tencent COS) |
+| `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | – / `us-east-1` / – | the bucket; set the endpoint for anything but AWS |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | – | bucket credentials |
+| `S3_VIRTUAL_HOSTED` | `false` | `true` for `bucket.endpoint` addressing (OSS, COS) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` | – / by security / `starttls` | outgoing mail (password reset codes); `tls` for port 465, `none` for a local relay |
+| `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | – | SMTP login and sender, e.g. `rusteck <noreply@example.com>` |
+| `DEMO_MODE` | `false` | public demo: the login page shows the demo accounts |
+| `S3_PUBLIC_URL` | – | link files straight to the bucket or a CDN; unset, the server streams them at `/uploads` |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | account lockout |
 | `SINGLE_LOGIN` | `false` | a new sign-in ends the user's other sessions |
-| `SCHEDULER` | `true` | run scheduled jobs in this process |
+| `SCHEDULER` | `true` | run scheduled jobs in this process (several instances are safe: each run is claimed once) |
+| `REDIS_URL` | unset | e.g. `redis://:password@host:6379/0`; needed to run **several instances**: captchas, login failures and reset codes are shared, and changes to permissions and system settings reach every instance at once. With bucket storage, unfinished chunked uploads are kept in the bucket too, so any instance can take the next piece; with local storage, put `UPLOAD_DIR` and `UPLOAD_DIR.parts` on a shared disk |
+| `SETUP_TOKEN` | random per start | token the first-run wizard asks for; printed in the log while setup is pending |
+| `ANTHROPIC_API_KEY` | unset | turns on **AI assist** with Claude (`claude-opus-5-5` unless `AI_MODEL` says otherwise); `ANTHROPIC_BASE_URL` for a proxy |
+| `OPENAI_API_KEY` / `OPENAI_BASE_URL` | unset / `https://api.openai.com/v1` | use any OpenAI-compatible endpoint instead (needs `AI_MODEL`); `AI_PROVIDER=anthropic\|openai` settles it when both keys are set |
+| `AI_MODEL` | `claude-opus-5-5` | model for AI assist |
 | `CODEGEN_ROOT` | unset | repository root the code generator writes into; unset = preview only. **Development only.** |
 | `RUST_LOG` | `rusteck_server=info,tower_http=info` | |
 
@@ -195,7 +250,7 @@ cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 ```
 
 ```bash
-cd web && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build
 ```
 
 The integration tests need no database service: they run against in-memory SQLite. To run them on
@@ -212,9 +267,13 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] Dictionaries, parameters, media library, Excel import/export
 - [x] Token revocation, captcha and lockout, permission cache
 - [x] Data scope, role switching, first-run wizard
-- [ ] Object storage backends (S3 / OSS) for the media library
-- [ ] Generator: relations between tables and per-field filters
-- [ ] Multi-tenancy
+- [x] Object storage (S3-compatible) and resumable chunked uploads
+- [x] Generator: relations between tables, per-field filters, Excel export
+- [x] System settings in the UI, password reset by mail, configuration export/import
+- [x] Redis for several instances, API tokens, error log, media categories, export templates,
+      custom generator templates
+- [x] Multi-tenancy, form designer, AI assist (Claude / OpenAI-compatible), MCP server, plugin
+      packages, token scopes and rate limits, several databases and choosing one in the browser
 
 Contributions are welcome. Please run the checks above before opening a pull request.
 

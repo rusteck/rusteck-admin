@@ -44,6 +44,12 @@ impl From<i64> for Cell {
     }
 }
 
+impl From<f64> for Cell {
+    fn from(v: f64) -> Self {
+        Self::Number(v)
+    }
+}
+
 impl From<i32> for Cell {
     fn from(v: i32) -> Self {
         Self::Number(f64::from(v))

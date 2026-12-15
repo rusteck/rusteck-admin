@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { tableShape } from '@/lib/table-shape'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -259,11 +260,13 @@ export default function MenusPage() {
               </TableHeader>
               <TableBody>
                 {query.isLoading &&
-                  Array.from({ length: 5 }, (_, i) => (
-                    <TableRow key={i}><TableCell colSpan={6}><Skeleton className="h-5 w-full" /></TableCell></TableRow>
+                  Array.from({ length: tableShape('menus').rows }, (_, i) => (
+                    <TableRow key={i} style={{ height: tableShape('menus').rowHeight }}>
+                      {Array.from({ length: 6 }, (_, j) => <TableCell key={j}><Skeleton className="h-4" style={{ width: `${[70, 55, 80, 45, 60][(i + j) % 5]}%` }} /></TableCell>)}
+                    </TableRow>
                   ))}
                 {rows.map(({ node, depth }) => (
-                  <TableRow key={node.id}>
+                  <TableRow key={node.id} className="reveal">
                     <TableCell className="font-medium">
                       <span className="flex items-center gap-1.5" style={{ paddingLeft: depth * 24 }}>
                         {node.children.length ? (

@@ -8,7 +8,7 @@ description = "Rust + shadcn/ui admin scaffold (RBAC, dynamic menus, API permiss
 [dependencies]
 axum = { version = "0.8", features = ["macros", "multipart"] }
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.6", features = ["cors", "trace", "fs", "set-header"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "fs", "set-header", "catch-panic"] }
 sea-orm = { version = "2.0", features = ["sqlx-postgres", "sqlx-mysql", "sqlx-sqlite", "runtime-tokio-rustls", "macros", "with-chrono"] }
 sea-orm-migration = { version = "2.0", features = ["sqlx-postgres", "sqlx-mysql", "sqlx-sqlite", "runtime-tokio-rustls"] }
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +33,17 @@ tower = { version = "0.5", features = ["util"] }
 rust_xlsxwriter = "0.106.0"
 calamine = "0.40.0"
 croner = "5.0.2"
+object_store = { version = "0.14", features = ["aws"] }
+bytes = "1.12.2"
+futures = "0.3.34"
+lettre = { version = "0.11.26", default-features = false, features = ["tokio1", "smtp-transport", "builder", "hostname", "tokio1-rustls-tls"] }
+redis = { version = "1.8.5", default-features = false, features = ["tokio-comp", "connection-manager", "aio"] }
+sha2 = "0.11.3"
+hex = "0.4.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+url = "2"
 
 [dev-dependencies]
+object_store = { version = "0.14", default-features = false }
 http-body-util = "0.1"

@@ -29,8 +29,28 @@ pub struct Stats {
 /// Dashboard counters
 #[utoipa::path(get, path = "/dashboard/stats", tag = "dashboard", security(("bearer" = [])),
     responses((status = 200, body = Stats)))]
-async fn stats(State(state): State<AppState>) -> ApiResult<Stats> {
+async fn stats(State(state): State<AppState>, current: CurrentUser) -> ApiResult<Stats> {
     let db = &state.db;
+    // A tenant's users count their own tenant.
+    if let Some(t) = crate::tenant::scope(&current) {
+        let users: Vec<i64> = user::Entity::find()
+            .filter(user::Column::TenantId.eq(t))
+            .select_only()
+            .column(user::Column::Id)
+            .into_tuple()
+            .all(db)
+            .await?;
+        return ok(Stats {
+            users: users.len() as u64,
+            roles: role::Entity::find().filter(role::Column::TenantId.eq(t)).count(db).await?,
+            menus: menu::Entity::find().count(db).await?,
+            apis: api::Entity::find().count(db).await?,
+            operation_logs: operation_log::Entity::find()
+                .filter(operation_log::Column::UserId.is_in(users))
+                .count(db)
+                .await?,
+        });
+    }
     ok(Stats {
         users: user::Entity::find().count(db).await?,
         roles: role::Entity::find().count(db).await?,
@@ -81,14 +101,22 @@ async fn activity(
     let since = tz.from_local_datetime(&first.and_hms_opt(0, 0, 0).expect("midnight")).unwrap();
 
     // Bucketed in Rust so the query stays portable across Postgres, MySQL and SQLite.
-    let rows: Vec<(chrono::DateTime<FixedOffset>, i32)> = operation_log::Entity::find()
+    let mut query = operation_log::Entity::find()
         .select_only()
         .column(operation_log::Column::CreatedAt)
         .column(operation_log::Column::Status)
-        .filter(operation_log::Column::CreatedAt.gte(since))
-        .into_tuple()
-        .all(&state.db)
-        .await?;
+        .filter(operation_log::Column::CreatedAt.gte(since));
+    if let Some(t) = crate::tenant::scope(&current) {
+        let users: Vec<i64> = user::Entity::find()
+            .filter(user::Column::TenantId.eq(t))
+            .select_only()
+            .column(user::Column::Id)
+            .into_tuple()
+            .all(&state.db)
+            .await?;
+        query = query.filter(operation_log::Column::UserId.is_in(users));
+    }
+    let rows: Vec<(chrono::DateTime<FixedOffset>, i32)> = query.into_tuple().all(&state.db).await?;
     let mut counts: Vec<DayCount> =
         (0..days).map(|i| DayCount { date: first + Duration::days(i64::from(i)), success: 0, error: 0 }).collect();
     for (at, status) in rows {

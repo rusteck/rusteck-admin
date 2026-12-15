@@ -1,15 +1,19 @@
 //! rusteck server: an admin back end with RBAC, dynamic menus and per-route API permissions.
 
+pub mod ai;
 pub mod api;
 pub mod auth;
 pub mod client;
 pub mod codegen;
 pub mod config;
 pub mod datascope;
+pub mod dbsetup;
 pub mod entity;
 pub mod error;
 pub mod excel;
 pub mod jobs;
+pub mod kv;
+pub mod mail;
 pub mod middleware;
 pub mod migration;
 pub mod plugins;
@@ -17,13 +21,14 @@ pub mod security;
 pub mod seed;
 pub mod state;
 pub mod storage;
+pub mod tenant;
 
 use std::sync::{Arc, OnceLock};
 
 use axum::{
     Router,
     http::{HeaderValue, header},
-    routing::any,
+    routing::{any, get},
 };
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigratorTrait;
@@ -47,6 +52,18 @@ pub struct Settings {
     pub plugins: Vec<Arc<dyn plugins::Plugin>>,
     /// Repository root the code generator writes into; `None` keeps it read-only (preview only).
     pub codegen_root: Option<std::path::PathBuf>,
+    /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
+    /// Outgoing mail; `None` turns off what needs it (password reset).
+    pub mailer: Option<Arc<mail::Mailer>>,
+    /// A public demo: the login page shows the demo accounts.
+    pub demo: bool,
+    pub setup_token: Option<String>,
+    /// Redis for state shared between instances (`REDIS_URL`); `None` keeps it in memory.
+    pub redis_url: Option<String>,
+    /// More databases by alias (`DATABASE_URL_<ALIAS>`), for plugins that keep their data apart.
+    pub databases: std::collections::BTreeMap<String, DatabaseConnection>,
+    /// The AI model behind "generate with AI"; `None` hides those buttons.
+    pub ai: Option<Arc<ai::Ai>>,
 }
 
 impl std::fmt::Debug for dyn plugins::Plugin {
@@ -63,6 +80,12 @@ impl Default for Settings {
             scheduler: false,
             plugins: plugins::installed(),
             codegen_root: None,
+            mailer: None,
+            ai: None,
+            demo: false,
+            setup_token: None,
+            redis_url: None,
+            databases: Default::default(),
         }
     }
 }
@@ -75,12 +98,43 @@ pub async fn build_app(db: DatabaseConnection, jwt: Jwt) -> anyhow::Result<Route
 
 /// [`build_app`] with explicit settings.
 pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings) -> anyhow::Result<Router> {
-    let Settings { security, storage, scheduler, plugins, codegen_root } = settings;
+    let Settings {
+        security,
+        storage,
+        scheduler,
+        plugins,
+        codegen_root,
+        setup_token,
+        mailer,
+        demo,
+        redis_url,
+        databases,
+        ai,
+    } = settings;
     migration::Migrator::up(&db, None).await?;
     seed::run(&db).await?;
     for plugin in &plugins {
-        plugin.migrate(&db).await?;
+        // Its tables go to its own database; its menus always to the main one.
+        let target = match plugin.database() {
+            Some(alias) => databases.get(alias).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "plugin {} keeps its data in database {alias}: set DATABASE_URL_{}",
+                    plugin.name(),
+                    alias.to_ascii_uppercase()
+                )
+            })?,
+            None => &db,
+        };
+        plugin.migrate(target).await?;
         seed::plugin(&db, plugin.as_ref()).await?;
+    }
+    if api::params::get(&db, api::setup::INITIALIZED).await?.as_deref() == Some("false") {
+        match &setup_token {
+            Some(token) => tracing::warn!("first-run setup is pending: open /setup?token={token} to finish it"),
+            None => tracing::warn!(
+                "first-run setup is pending and needs no token: whoever opens /setup first gets the admin account"
+            ),
+        }
     }
     let mut registry = jobs::Registry::with_builtins();
     for plugin in &plugins {
@@ -89,46 +143,83 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         }
     }
 
-    let cache = Arc::new(Caches::new(&security));
+    let kv = Arc::new(match &redis_url {
+        Some(url) => {
+            let kv = kv::Kv::redis(url).await.map_err(|e| anyhow::anyhow!("cannot connect to REDIS_URL: {e}"))?;
+            tracing::info!("sharing captchas, login failures and cache events through Redis");
+            kv
+        }
+        None => kv::Kv::memory(),
+    });
+    let cache = Arc::new(Caches::new(kv.clone()));
     let state = AppState {
         db,
+        databases: Arc::new(databases),
         jwt: Arc::new(jwt),
         protected_routes: Arc::new(OnceLock::new()),
-        security: Arc::new(security),
+        security: Arc::new(std::sync::RwLock::new(security)),
         cache,
+        kv: kv.clone(),
         storage: Arc::new(storage),
         jobs: Arc::new(registry),
         plugins: Arc::new(plugins),
         codegen_root: codegen_root.map(Arc::new),
+        setup_token: setup_token.map(Arc::from),
+        mailer,
+        demo,
+        ai,
+        app: Arc::new(OnceLock::new()),
     };
+    api::sysconfig::load(&state).await?;
+    // Changes made through another instance.
+    let listener = state.clone();
+    kv.listen(move |event| match event {
+        kv::Event::Invalidate => listener.cache.invalidate_local(),
+        kv::Event::Settings => {
+            let state = listener.clone();
+            tokio::spawn(async move {
+                if let Err(e) = api::sysconfig::load(&state).await {
+                    tracing::warn!(error = %e, "could not reload system settings");
+                }
+            });
+        }
+    });
     if scheduler {
         jobs::spawn(state.clone());
     }
-    let upload_dir = state.storage.dir.clone();
+    let local_uploads = state.storage.local_dir().map(ServeDir::new);
     let (api_router, openapi) = api::router(&state);
     let routes = state.protected_routes.get().map(Vec::as_slice).unwrap_or_default();
     let added = api::apis::sync_routes(&state.db, routes).await?;
     if added > 0 {
         tracing::info!(added, "registered new API routes");
     }
-    Ok(Router::new()
+    seed::grants(&state.db).await?;
+    // Uploads: only allow-listed, inert types are stored; nosniff keeps browsers from guessing.
+    let upload_headers = tower::ServiceBuilder::new()
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; img-src 'self'; media-src 'self'; sandbox"),
+        ));
+    let uploads: Router<AppState> = match local_uploads {
+        Some(dir) => Router::new().fallback_service(dir),
+        // Buckets are read through the server unless they have a public URL.
+        None => Router::new().route("/{*key}", get(storage::serve)),
+    };
+    // Outermost: a panic anywhere becomes a 500, and every 500 is recorded.
+    let api_router = api_router
+        .layer(tower_http::catch_panic::CatchPanicLayer::custom(middleware::errlog::panic_response))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), middleware::errlog::record));
+    let app_state = state.clone();
+    let app: Router = Router::new()
         .merge(api_router)
         // Unknown API paths get a JSON 404 rather than the SPA's index.html.
         .route("/api/{*rest}", any(|| async { error::AppError::not_found("api") }))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi))
-        // Uploads: only allow-listed, inert types are stored; nosniff keeps browsers from guessing.
-        .nest_service(
-            storage::PUBLIC_PREFIX,
-            tower::ServiceBuilder::new()
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::X_CONTENT_TYPE_OPTIONS,
-                    HeaderValue::from_static("nosniff"),
-                ))
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("default-src 'none'; img-src 'self'; media-src 'self'; sandbox"),
-                ))
-                .service(ServeDir::new(&upload_dir)),
-        )
-        .with_state(state))
+        .nest(storage::PUBLIC_PREFIX, uploads.layer(upload_headers))
+        .with_state(state);
+    // The MCP endpoint calls the API through the same router, checks and all.
+    let _ = app_state.app.set(app.clone());
+    Ok(app)
 }

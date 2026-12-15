@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Field, PageHeader, useForm } from '@/components/common'
+import { RoleBadgeSkeleton, TextSkeleton } from '@/components/page-skeleton'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -61,8 +62,8 @@ export default function ProfilePage() {
 
   return (
     <>
-      <PageHeader title={t.profile.title} description={me ? fmt(t.profile.signedInAs, { name: me.username }) : undefined}>
-        {me?.roles.map((r) => <Badge key={r.id} variant="secondary">{r.name}</Badge>)}
+      <PageHeader title={t.profile.title} description={me ? <span className="reveal">{fmt(t.profile.signedInAs, { name: me.username })}</span> : <TextSkeleton>{fmt(t.profile.signedInAs, { name: 'admin' })}</TextSkeleton>}>
+        {me ? me.roles.map((r) => <Badge key={r.id} variant="secondary" className="reveal">{r.name}</Badge>) : <RoleBadgeSkeleton />}
       </PageHeader>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

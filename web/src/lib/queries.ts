@@ -2,10 +2,32 @@ import { getT } from '@/i18n'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import type { Me, MenuNode } from '@/lib/types'
+import { useAuth } from '@/stores/auth'
 
 export const useMe = () => useQuery({ queryKey: ['me'], queryFn: () => api.get<Me>('/auth/me') })
 
-export const useMyMenus = () => useQuery({ queryKey: ['my-menus'], queryFn: () => api.get<MenuNode[]>('/auth/menus') })
+const MENUS_CACHE = 'rusteck-menus'
+
+/** Last menus fetched with this token: shown at once on reload while fresh ones load. */
+function cachedMenus(): MenuNode[] | undefined {
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(MENUS_CACHE) ?? 'null') as { token: string; menus: MenuNode[] } | null
+    return hit && hit.token === useAuth.getState().token ? hit.menus : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export const useMyMenus = () =>
+  useQuery({
+    queryKey: ['my-menus'],
+    queryFn: async () => {
+      const menus = await api.get<MenuNode[]>('/auth/menus')
+      sessionStorage.setItem(MENUS_CACHE, JSON.stringify({ token: useAuth.getState().token, menus }))
+      return menus
+    },
+    placeholderData: cachedMenus,
+  })
 
 /** A menu that opens inside the app: a page component or an embedded link. */
 export const isPage = (m: MenuNode) => !!m.component || (!!m.link && m.embed)

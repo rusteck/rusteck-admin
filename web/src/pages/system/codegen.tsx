@@ -2,12 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, Check, Copy, Database, Eye, FileCode, FolderGit2, Plus, Trash2, Wand2, X } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
+import { AiButton } from '@/components/ai-button'
+import { CodegenTemplates } from '@/components/codegen-templates'
 import { ConfirmButton, Field, PageHeader } from '@/components/common'
 import { IconPicker } from '@/components/icon-picker'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -27,6 +30,8 @@ interface FieldSpec {
   searchable: boolean
   in_list: boolean
   dict: string | null
+  filter: boolean
+  relation: string | null
 }
 
 interface Spec {
@@ -37,7 +42,11 @@ interface Spec {
   table: string | null
   id_kind: 'big_int' | 'int'
   timestamps: boolean
+  /** Adds tenant_id: each tenant sees only its own records. */
+  tenant: boolean
   fields: FieldSpec[]
+  /** Alias of another database (DATABASE_URL_<ALIAS>); null for the main one. */
+  database?: string | null
 }
 
 interface Info {
@@ -45,6 +54,8 @@ interface Info {
   root: string | null
   generated: string[]
   installed: string[]
+  relatable: string[]
+  databases: string[]
 }
 
 interface GeneratedFile {
@@ -52,7 +63,7 @@ interface GeneratedFile {
   content: string
 }
 
-const blankField = (): FieldSpec => ({ name: '', title: '', kind: 'string', required: false, searchable: false, in_list: true, dict: null })
+const blankField = (): FieldSpec => ({ name: '', title: '', kind: 'string', required: false, searchable: false, in_list: true, dict: null, filter: false, relation: null })
 
 const STARTER: Spec = {
   name: '',
@@ -62,6 +73,7 @@ const STARTER: Spec = {
   table: null,
   id_kind: 'big_int',
   timestamps: true,
+  tenant: true,
   fields: [{ ...blankField(), name: 'name', title: 'Name', required: true, searchable: true }],
 }
 
@@ -79,7 +91,7 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-function FieldRow({ field, index, count, onChange, onMove, onRemove, dicts }: {
+function FieldRow({ field, index, count, onChange, onMove, onRemove, dicts, relatable }: {
   field: FieldSpec
   index: number
   count: number
@@ -87,11 +99,14 @@ function FieldRow({ field, index, count, onChange, onMove, onRemove, dicts }: {
   onMove: (to: number) => void
   onRemove: () => void
   dicts: { code: string; name: string }[]
+  relatable: string[]
 }) {
   const t = useT()
   const set = <K extends keyof FieldSpec>(k: K, v: FieldSpec[K]) => onChange({ ...field, [k]: v })
   const text = field.kind === 'string' || field.kind === 'text'
   const kindItems = KINDS.map((k) => ({ value: k, label: t.codegen.kinds[k] }))
+  const integer = field.kind === 'int' || field.kind === 'big_int'
+  const relationItems = [{ value: '', label: t.common.none }, ...relatable.map((p) => ({ value: p, label: p }))]
   const dictItems = [{ value: '', label: t.common.none }, ...dicts.map((d) => ({ value: d.code, label: `${d.name} (${d.code})` }))]
   return (
     <tr className="border-b last:border-0 [&>td]:px-1.5 [&>td]:py-1.5">
@@ -105,7 +120,14 @@ function FieldRow({ field, index, count, onChange, onMove, onRemove, dicts }: {
           onValueChange={(v) => {
             const kind = v as Kind
             const keepText = kind === 'string' || kind === 'text'
-            onChange({ ...field, kind, searchable: keepText && field.searchable, dict: kind === 'string' ? field.dict : null })
+            onChange({
+              ...field,
+              kind,
+              searchable: keepText && field.searchable,
+              dict: kind === 'string' ? field.dict : null,
+              relation: kind === 'int' || kind === 'big_int' ? field.relation : null,
+              filter: kind !== 'text' && field.filter,
+            })
           }}
         >
           <SelectTrigger size="sm" className="w-32"><SelectValue /></SelectTrigger>
@@ -114,11 +136,18 @@ function FieldRow({ field, index, count, onChange, onMove, onRemove, dicts }: {
       </td>
       <td className="text-center"><Checkbox aria-label={t.codegen.required} checked={field.required || field.kind === 'bool'} disabled={field.kind === 'bool'} onCheckedChange={(c) => set('required', !!c)} /></td>
       <td className="text-center"><Checkbox aria-label={t.codegen.searchable} checked={field.searchable} disabled={!text} onCheckedChange={(c) => set('searchable', !!c)} /></td>
+      <td className="text-center"><Checkbox aria-label={t.codegen.filter} checked={field.filter} disabled={field.kind === 'text'} onCheckedChange={(c) => set('filter', !!c)} /></td>
       <td className="text-center"><Checkbox aria-label={t.codegen.inList} checked={field.in_list} onCheckedChange={(c) => set('in_list', !!c)} /></td>
       <td>
         <Select items={dictItems} value={field.dict ?? ''} disabled={field.kind !== 'string'} onValueChange={(v) => set('dict', v ? String(v) : null)}>
           <SelectTrigger size="sm" className="w-36"><SelectValue /></SelectTrigger>
           <SelectContent>{dictItems.map((d) => <SelectItem key={d.value || 'none'} value={d.value}>{d.label}</SelectItem>)}</SelectContent>
+        </Select>
+      </td>
+      <td>
+        <Select items={relationItems} value={field.relation ?? ''} disabled={!integer} onValueChange={(v) => set('relation', v ? String(v) : null)}>
+          <SelectTrigger size="sm" className="w-32" aria-label={t.codegen.relation}><SelectValue /></SelectTrigger>
+          <SelectContent>{relationItems.map((d) => <SelectItem key={d.value || 'none'} value={d.value}>{d.label}</SelectItem>)}</SelectContent>
         </Select>
       </td>
       <td className="w-24 text-right whitespace-nowrap">
@@ -135,15 +164,21 @@ export default function CodegenPage() {
   const queryClient = useQueryClient()
   const [spec, setSpec] = useState<Spec>(STARTER)
   const [files, setFiles] = useState<GeneratedFile[] | null>(null)
+  const [dropTable, setDropTable] = useState(false)
   const { data: info } = useQuery({ queryKey: ['codegen'], queryFn: () => api.get<Info>('/codegen') })
-  const { data: tables = [] } = useQuery({ queryKey: ['codegen-tables'], queryFn: () => api.get<string[]>('/codegen/tables') })
+  const [editingTemplates, setEditingTemplates] = useState(false)
+  const database = spec.database ?? ''
+  const { data: tables = [] } = useQuery({
+    queryKey: ['codegen-tables', database],
+    queryFn: () => api.get<string[]>('/codegen/tables', { database: database || undefined }),
+  })
   const { data: dicts = [] } = useQuery({ queryKey: ['dicts'], queryFn: () => api.get<{ code: string; name: string }[]>('/dicts') })
 
   const set = <K extends keyof Spec>(k: K, v: Spec[K]) => { setSpec((s) => ({ ...s, [k]: v })); setFiles(null) }
   const setFields = (fn: (fs: FieldSpec[]) => FieldSpec[]) => { setSpec((s) => ({ ...s, fields: fn(s.fields) })); setFiles(null) }
 
   const importTable = useMutation({
-    mutationFn: (table: string) => api.get<{ spec: Spec; skipped: string[] }>(`/codegen/tables/${encodeURIComponent(table)}`),
+    mutationFn: (table: string) => api.get<{ spec: Spec; skipped: string[] }>(`/codegen/tables/${encodeURIComponent(table)}`, { database: database || undefined }),
     onSuccess: ({ spec, skipped }) => {
       setSpec(spec)
       setFiles(null)
@@ -165,7 +200,7 @@ export default function CodegenPage() {
     onError: (e) => toast.error(errorMessage(e)),
   })
   const remove = useMutation({
-    mutationFn: (name: string) => api.del(`/codegen/${name}`),
+    mutationFn: ({ name, dropTable }: { name: string; dropTable: boolean }) => api.del(`/codegen/${name}${dropTable ? '?drop_table=true' : ''}`),
     onSuccess: () => {
       toast.success(t.common.deleted, { description: t.codegen.restartHint })
       queryClient.invalidateQueries({ queryKey: ['codegen'] })
@@ -176,7 +211,17 @@ export default function CodegenPage() {
   const tableItems = tables.map((name) => ({ value: name, label: name }))
   return (
     <>
-      <PageHeader title={t.codegen.title} description={t.codegen.description} />
+      <PageHeader title={t.codegen.title} description={t.codegen.description}>
+        <AiButton<Spec>
+          endpoint="/ai/codegen"
+          title={t.ai.specTitle}
+          hint={t.ai.specHint}
+          placeholder={t.ai.specPlaceholder}
+          onDraft={(d) => { setSpec({ ...STARTER, ...d }); setFiles(null) }}
+        />
+        <Button variant="outline" onClick={() => setEditingTemplates(true)}><FileCode /> {t.codegenTemplates.open}</Button>
+      </PageHeader>
+      {editingTemplates && <CodegenTemplates writable={!!info?.writable} onClose={() => setEditingTemplates(false)} />}
       <div className="grid gap-4">
         <Card>
           <CardContent className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
@@ -198,8 +243,17 @@ export default function CodegenPage() {
                     <ConfirmButton
                       title={fmt(t.codegen.removeConfirm, { name })}
                       description={t.codegen.removeHint}
-                      onConfirm={() => remove.mutate(name)}
-                      trigger={<Button variant="ghost" size="icon-xs" className="size-5" aria-label={t.common.delete}><X /></Button>}
+                      extra={
+                        <Label className="items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 font-normal">
+                          <Checkbox checked={dropTable} onCheckedChange={(c) => setDropTable(!!c)} />
+                          <span className="grid gap-0.5">
+                            <span className="font-medium">{t.codegen.dropTable}</span>
+                            <span className="text-xs text-muted-foreground">{t.codegen.dropTableHint}</span>
+                          </span>
+                        </Label>
+                      }
+                      onConfirm={() => remove.mutate({ name, dropTable })}
+                      trigger={<Button variant="ghost" size="icon-xs" className="size-5" aria-label={t.common.delete} onClick={() => setDropTable(false)}><X /></Button>}
                     />
                   </Badge>
                 ))}
@@ -230,12 +284,31 @@ export default function CodegenPage() {
               <Field label={t.codegen.table} htmlFor="cg-table">
                 <Input id="cg-table" className="font-mono" placeholder={`plugin_${spec.name || 'name'}`} value={spec.table ?? ''} onChange={(e) => set('table', e.target.value || null)} />
               </Field>
+              {(info?.databases.length ?? 0) > 0 && (
+                <Field label={t.codegen.database} htmlFor="cg-db">
+                  <Select
+                    items={[{ value: '', label: t.codegen.mainDatabase }, ...(info?.databases ?? []).map((d) => ({ value: d, label: d }))]}
+                    value={database}
+                    onValueChange={(v) => set('database', v ? String(v) : null)}
+                  >
+                    <SelectTrigger id="cg-db" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="">{t.codegen.mainDatabase}</SelectItem>
+                      {(info?.databases ?? []).map((d) => <SelectItem key={d} value={d} className="font-mono">{d}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
               <Field label={t.codegen.descriptionLabel} htmlFor="cg-desc">
                 <Input id="cg-desc" value={spec.description} onChange={(e) => set('description', e.target.value)} />
               </Field>
               <label className="flex items-center gap-2 text-sm sm:col-span-2">
                 <Checkbox checked={spec.timestamps} onCheckedChange={(c) => set('timestamps', !!c)} />
                 {t.codegen.timestamps}
+              </label>
+              <label className="flex items-center gap-2 text-sm sm:col-span-2">
+                <Checkbox checked={spec.tenant} onCheckedChange={(c) => set('tenant', !!c)} />
+                {t.codegen.tenant}
               </label>
             </div>
             <Field label={t.codegen.icon}>
@@ -262,8 +335,10 @@ export default function CodegenPage() {
                   <th>{t.codegen.kind}</th>
                   <th className="text-center">{t.codegen.required}</th>
                   <th className="text-center">{t.codegen.searchable}</th>
+                  <th className="text-center" title={t.codegen.filterHint}>{t.codegen.filter}</th>
                   <th className="text-center">{t.codegen.inList}</th>
                   <th>{t.codegen.dict}</th>
+                  <th title={t.codegen.relationHint}>{t.codegen.relation}</th>
                   <th />
                 </tr>
               </thead>
@@ -275,6 +350,7 @@ export default function CodegenPage() {
                     index={i}
                     count={spec.fields.length}
                     dicts={dicts}
+                    relatable={[...new Set([...(info?.relatable ?? []), ...(spec.name ? [spec.name] : [])])]}
                     onChange={(next) => setFields((fs) => fs.map((x, j) => (j === i ? next : x)))}
                     onMove={(to) => setFields((fs) => { const next = [...fs]; [next[i], next[to]] = [next[to], next[i]]; return next })}
                     onRemove={() => setFields((fs) => fs.filter((_, j) => j !== i))}
