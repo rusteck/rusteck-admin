@@ -189,7 +189,7 @@ function UserMenu() {
 export function Header() {
   const showBreadcrumb = useSettings((s) => s.showBreadcrumb)
   return (
-    <header className="relative flex h-14 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+    <header className="relative flex h-16 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <SidebarTrigger />
       {showBreadcrumb && (
         <>

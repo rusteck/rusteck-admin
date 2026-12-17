@@ -68,7 +68,7 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
             // Middle click closes, as in a browser.
             onAuxClick={(e) => e.button === 1 && actions.close()}
             className={cn(
-              'group relative -mb-px flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-t-lg border border-b-0 px-3 text-[13px] transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              'group relative -mb-px flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3.5 text-sm transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
               active
                 ? 'border-border bg-background font-medium text-foreground before:absolute before:inset-x-3 before:top-0 before:h-0.5 before:rounded-full before:bg-primary'
                 : 'border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground',
@@ -76,7 +76,7 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
           />
         }
       >
-        <MenuIcon name={icon} className={cn('size-3.5 shrink-0', active ? 'text-primary' : 'opacity-70')} />
+        <MenuIcon name={icon} className={cn('size-4 shrink-0', active ? 'text-primary' : 'opacity-70')} />
         <span className="max-w-36 truncate">{menuTitle(t, title)}</span>
         <button
           type="button"
