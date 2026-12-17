@@ -3,6 +3,8 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::header,
+    response::{IntoResponse, Response},
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
@@ -17,13 +19,19 @@ use super::{PageData, PageQuery};
 use crate::{
     auth::hash_password,
     datascope,
-    entity::{api, menu, role, role_api, role_menu, tenant, user, user_role},
+    entity::{
+        api, export, file, form, form_submission, menu, notification, role, role_api, role_data_role, role_menu, tenant,
+        user, user_role,
+    },
     error::{ApiResult, AppError, ok, ok_empty},
     state::AppState,
 };
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(list_tenants, create_tenant)).routes(routes!(update_tenant, delete_tenant))
+    OpenApiRouter::new()
+        .routes(routes!(list_tenants, create_tenant))
+        .routes(routes!(update_tenant, delete_tenant))
+        .routes(routes!(export_tenant, destroy_tenant))
 }
 
 /// Pages a tenant's admin role doesn't get by default: running the installation is the platform's.
@@ -291,5 +299,320 @@ async fn delete_tenant(State(state): State<AppState>, Path(id): Path<i64>) -> Ap
     role::Entity::delete_many().filter(role::Column::Id.is_in(roles)).exec(&txn).await?;
     tenant::Entity::delete_by_id(t.id).exec(&txn).await?;
     txn.commit().await?;
+    ok_empty()
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantExportBundle {
+    pub exported_at: String,
+    pub tenant: TenantExport,
+    pub users: Vec<TenantUserExport>,
+    pub roles: Vec<TenantRoleExport>,
+    pub forms: Vec<TenantFormExport>,
+    pub form_submissions: Vec<TenantFormSubmissionExport>,
+    pub files: Vec<TenantFileExport>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantExport {
+    pub id: i64,
+    pub code: String,
+    pub name: String,
+    pub enabled: bool,
+    pub expires_at: Option<DateTime<FixedOffset>>,
+    pub max_users: Option<i32>,
+    pub remark: Option<String>,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantUserExport {
+    pub id: i64,
+    pub username: String,
+    pub nickname: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub avatar: Option<String>,
+    pub enabled: bool,
+    pub role_ids: Vec<i64>,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantRoleExport {
+    pub id: i64,
+    pub name: String,
+    pub code: String,
+    pub description: Option<String>,
+    pub data_scope: String,
+    pub home_path: String,
+    pub menu_ids: Vec<i64>,
+    pub api_ids: Vec<i64>,
+    pub data_role_ids: Vec<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantFormExport {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub schema: serde_json::Value,
+    pub enabled: bool,
+    pub created_by: i64,
+    pub created_at: DateTime<FixedOffset>,
+    pub updated_at: DateTime<FixedOffset>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantFormSubmissionExport {
+    pub id: i64,
+    pub form_id: i64,
+    pub data: serde_json::Value,
+    pub user_id: i64,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TenantFileExport {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub ext: String,
+    pub kind: String,
+    pub mime: String,
+    pub size: i64,
+    pub uploader_id: Option<i64>,
+    pub category_id: Option<i64>,
+    pub created_at: DateTime<FixedOffset>,
+}
+
+async fn load_export(state: &AppState, id: i64) -> Result<TenantExportBundle, AppError> {
+    if id == crate::tenant::PLATFORM {
+        return Err(AppError::bad_request("the platform tenant cannot be exported"));
+    }
+    let t = tenant::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("tenant"))?;
+    let users = user::Entity::find().filter(user::Column::TenantId.eq(t.id)).all(&state.db).await?;
+    let user_ids: Vec<i64> = users.iter().map(|u| u.id).collect();
+    let roles = role::Entity::find().filter(role::Column::TenantId.eq(t.id)).all(&state.db).await?;
+    let user_roles = if user_ids.is_empty() {
+        vec![]
+    } else {
+        user_role::Entity::find().filter(user_role::Column::UserId.is_in(user_ids.clone())).all(&state.db).await?
+    };
+    let roles_by_user: std::collections::HashMap<i64, Vec<i64>> = user_roles.into_iter().fold(
+        std::collections::HashMap::new(),
+        |mut map, ur| {
+            map.entry(ur.user_id).or_default().push(ur.role_id);
+            map
+        },
+    );
+    let mut exported_roles = Vec::new();
+    for r in roles {
+        let menu_ids = role_menu::Entity::find()
+            .filter(role_menu::Column::RoleId.eq(r.id))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|m| m.menu_id)
+            .collect();
+        let api_ids = role_api::Entity::find()
+            .filter(role_api::Column::RoleId.eq(r.id))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|a| a.api_id)
+            .collect();
+        let data_role_ids = role_data_role::Entity::find()
+            .filter(role_data_role::Column::RoleId.eq(r.id))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|d| d.target_role_id)
+            .collect();
+        exported_roles.push(TenantRoleExport {
+            id: r.id,
+            name: r.name,
+            code: r.code,
+            description: r.description,
+            data_scope: r.data_scope,
+            home_path: r.home_path,
+            menu_ids,
+            api_ids,
+            data_role_ids,
+        });
+    }
+    let forms = form::Entity::find().filter(form::Column::TenantId.eq(t.id)).all(&state.db).await?;
+    let form_ids: Vec<i64> = forms.iter().map(|f| f.id).collect();
+    let submissions = if form_ids.is_empty() {
+        vec![]
+    } else {
+        form_submission::Entity::find().filter(form_submission::Column::FormId.is_in(form_ids)).all(&state.db).await?
+    };
+    let files = if user_ids.is_empty() {
+        vec![]
+    } else {
+        file::Entity::find().filter(file::Column::UploaderId.is_in(user_ids.clone())).all(&state.db).await?
+    };
+    Ok(TenantExportBundle {
+        exported_at: Utc::now().to_rfc3339(),
+        tenant: TenantExport {
+            id: t.id,
+            code: t.code,
+            name: t.name,
+            enabled: t.enabled,
+            expires_at: t.expires_at,
+            max_users: t.max_users,
+            remark: t.remark,
+            created_at: t.created_at,
+        },
+        users: users
+            .into_iter()
+            .map(|u| TenantUserExport {
+                id: u.id,
+                username: u.username,
+                nickname: u.nickname,
+                email: u.email,
+                phone: u.phone,
+                avatar: u.avatar,
+                enabled: u.enabled,
+                role_ids: roles_by_user.get(&u.id).cloned().unwrap_or_default(),
+                created_at: u.created_at,
+                updated_at: u.updated_at,
+            })
+            .collect(),
+        roles: exported_roles,
+        forms: forms
+            .into_iter()
+            .map(|f| TenantFormExport {
+                id: f.id,
+                key: f.key,
+                name: f.name,
+                description: f.description,
+                schema: serde_json::from_str(&f.schema).unwrap_or(serde_json::Value::Null),
+                enabled: f.enabled,
+                created_by: f.created_by,
+                created_at: f.created_at,
+                updated_at: f.updated_at,
+            })
+            .collect(),
+        form_submissions: submissions
+            .into_iter()
+            .map(|s| TenantFormSubmissionExport {
+                id: s.id,
+                form_id: s.form_id,
+                data: serde_json::from_str(&s.data).unwrap_or(serde_json::Value::Null),
+                user_id: s.user_id,
+                created_at: s.created_at,
+            })
+            .collect(),
+        files: files
+            .into_iter()
+            .map(|f| TenantFileExport {
+                id: f.id,
+                name: f.name,
+                path: f.path,
+                ext: f.ext,
+                kind: f.kind,
+                mime: f.mime,
+                size: f.size,
+                uploader_id: f.uploader_id,
+                category_id: f.category_id,
+                created_at: f.created_at,
+            })
+            .collect(),
+    })
+}
+
+/// Download tenant-scoped data (no password hashes or file binaries)
+#[utoipa::path(get, path = "/tenants/{id}/export", tag = "tenants", security(("bearer" = [])),
+    responses((status = 200, body = TenantExportBundle)))]
+async fn export_tenant(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+    let bundle = load_export(&state, id).await?;
+    let body = serde_json::to_vec_pretty(&bundle).map_err(AppError::internal)?;
+    let name = format!("tenant-{}-{}.json", bundle.tenant.code, Utc::now().format("%Y%m%d-%H%M%S"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json".to_owned()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        body,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct DestroyTenantReq {
+    /// Must equal the tenant's display name.
+    pub confirm: String,
+}
+
+/// Delete a tenant and all of its data (users, roles, forms, files metadata, notifications)
+#[utoipa::path(post, path = "/tenants/{id}/destroy", tag = "tenants", request_body = DestroyTenantReq,
+    security(("bearer" = [])), responses((status = 200)))]
+async fn destroy_tenant(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<DestroyTenantReq>,
+) -> ApiResult<()> {
+    if id == crate::tenant::PLATFORM {
+        return Err(AppError::bad_request("the platform tenant cannot be destroyed"));
+    }
+    let t = tenant::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("tenant"))?;
+    if req.confirm != t.name {
+        return Err(AppError::bad_request("confirmation must match the tenant name exactly"));
+    }
+    let txn = state.db.begin().await?;
+    let user_ids: Vec<i64> = user::Entity::find()
+        .filter(user::Column::TenantId.eq(t.id))
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|u| u.id)
+        .collect();
+    let form_ids: Vec<i64> = form::Entity::find()
+        .filter(form::Column::TenantId.eq(t.id))
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    if !form_ids.is_empty() {
+        form_submission::Entity::delete_many()
+            .filter(form_submission::Column::FormId.is_in(form_ids.clone()))
+            .exec(&txn)
+            .await?;
+        form::Entity::delete_many().filter(form::Column::Id.is_in(form_ids)).exec(&txn).await?;
+    }
+    if !user_ids.is_empty() {
+        notification::Entity::delete_many()
+            .filter(notification::Column::UserId.is_in(user_ids.clone()))
+            .exec(&txn)
+            .await?;
+        export::Entity::delete_many().filter(export::Column::UserId.is_in(user_ids.clone())).exec(&txn).await?;
+        file::Entity::delete_many().filter(file::Column::UploaderId.is_in(user_ids.clone())).exec(&txn).await?;
+        user_role::Entity::delete_many().filter(user_role::Column::UserId.is_in(user_ids.clone())).exec(&txn).await?;
+        user::Entity::delete_many().filter(user::Column::Id.is_in(user_ids)).exec(&txn).await?;
+    }
+    let role_ids: Vec<i64> = role::Entity::find()
+        .filter(role::Column::TenantId.eq(t.id))
+        .all(&txn)
+        .await?
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    if !role_ids.is_empty() {
+        role_menu::Entity::delete_many().filter(role_menu::Column::RoleId.is_in(role_ids.clone())).exec(&txn).await?;
+        role_api::Entity::delete_many().filter(role_api::Column::RoleId.is_in(role_ids.clone())).exec(&txn).await?;
+        role_data_role::Entity::delete_many()
+            .filter(role_data_role::Column::RoleId.is_in(role_ids.clone()))
+            .exec(&txn)
+            .await?;
+        role::Entity::delete_many().filter(role::Column::Id.is_in(role_ids)).exec(&txn).await?;
+    }
+    tenant::Entity::delete_by_id(t.id).exec(&txn).await?;
+    txn.commit().await?;
+    state.cache.invalidate();
     ok_empty()
 }

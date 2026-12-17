@@ -46,6 +46,8 @@ function Line({ line, font, width, className }: { line: number; font: number; wi
 function headerOf(t: Messages, component: string): { title: string; description?: string } | null {
   const pages: Record<string, { title: string; description?: string }> = {
     'system/users': t.users,
+    'system/departments': t.departments,
+    'system/positions': t.positions,
     'system/roles': t.roles,
     'system/menus': t.menuAdmin,
     'system/apis': t.apiAdmin,

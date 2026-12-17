@@ -25,6 +25,7 @@ interface QueueJob {
   status: Status
   attempts: number
   max_attempts: number
+  priority: number
   run_at: string
   message: string | null
   user_id: number | null
@@ -56,6 +57,7 @@ function Detail({ job, onClose }: { job: QueueJob; onClose: () => void }) {
   const rows: [string, React.ReactNode][] = [
     [s.status, <span key="s" className={COLOR[job.status]}>{s.statuses[job.status]}</span>],
     [s.attempts, `${job.attempts} / ${job.max_attempts}`],
+    [s.priority, job.priority],
     [t.common.created, formatTime(job.created_at)],
     [s.runAt, formatTime(job.run_at)],
     [s.startedAt, job.started_at ? formatTime(job.started_at) : '–'],
@@ -131,6 +133,7 @@ export default function QueuePage() {
     { id: 'id', header: 'ID', className: 'w-16', cell: (j) => <span className="text-muted-foreground">{j.id}</span> },
     { id: 'task', header: s.task, fixed: true, cell: (j) => <span className="font-mono text-xs">{j.task}</span> },
     { id: 'status', header: s.status, cell: (j) => <Badge variant="outline" className={COLOR[j.status]}>{s.statuses[j.status]}</Badge> },
+    { id: 'priority', header: s.priority, className: 'w-20', cell: (j) => <span className="tabular-nums text-muted-foreground">{j.priority}</span> },
     { id: 'attempts', header: s.attempts, cell: (j) => `${j.attempts} / ${j.max_attempts}` },
     { id: 'message', header: s.message, cell: (j) => <span className="line-clamp-1 max-w-md text-muted-foreground">{j.message ?? '–'}</span> },
     { id: 'created', header: t.common.created, cell: (j) => <span className="text-muted-foreground">{formatTime(j.created_at)}</span> },

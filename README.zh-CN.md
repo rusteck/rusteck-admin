@@ -165,6 +165,9 @@ cd server && cargo build --release
 
 ## 开发
 
+前端 TypeScript 类型写在 `web/src/lib/types.ts` 与各页面接口中，不从 OpenAPI 自动生成。改 API 时请对照
+`/api-docs/openapi.json`（或 Swagger UI）手工更新类型；约定见 `web/src/lib/types.generated.ts`。
+
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
@@ -192,6 +195,10 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] Redis 多实例、API 令牌、错误日志、媒体分类、导出模板、自定义生成模板
 - [x] 多租户、表单设计器、AI 辅助（Claude / OpenAI 兼容）、MCP 服务、插件打包、令牌范围与限流、多数据库与浏览器中选择数据库
 - [x] 任务队列与失败重试、后台导出、实时站内通知
+- [x] 架构竖切（`modules/` + `scope::query`）、codegen 生成 service/api/dto
+- [x] 组织架构（部门/岗位）、数据范围 `dept` / `dept_and_below`
+- [x] 字段级校验 422、`/api/healthz` `/api/readyz` `/api/metrics`、请求 ID
+- [x] 队列优先级、租户导出与销毁
 
 欢迎贡献，提 PR 前请先跑通上面的检查。
 

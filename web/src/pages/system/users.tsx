@@ -35,9 +35,11 @@ interface UserForm {
   enabled: boolean
   role_ids: number[]
   tenant_id: number
+  dept_id: number | null
+  position_id: number | null
 }
 
-const EMPTY: UserForm = { username: '', password: '', nickname: '', email: '', phone: '', enabled: true, role_ids: [], tenant_id: 0 }
+const EMPTY: UserForm = { username: '', password: '', nickname: '', email: '', phone: '', enabled: true, role_ids: [], tenant_id: 0, dept_id: null, position_id: null }
 
 interface ImportResult {
   created: number
@@ -114,14 +116,41 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
 
 const useRoles = (enabled = true) => useQuery({ queryKey: ['roles'], queryFn: () => api.get<Role[]>('/roles'), enabled })
 
+interface DeptPick {
+  id: number
+  name: string
+  enabled: boolean
+}
+
+const useDepartments = () =>
+  useQuery({
+    queryKey: ['departments'],
+    queryFn: () => api.get<{ list: DeptPick[] }>('/departments'),
+  })
+
+const usePositions = () => useQuery({ queryKey: ['positions'], queryFn: () => api.get<{ id: number; name: string; enabled: boolean }[]>('/positions') })
+
 function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
   const t = useT()
   const queryClient = useQueryClient()
   const { data: allRoles = [] } = useRoles()
+  const { data: deptData } = useDepartments()
+  const { data: positions = [] } = usePositions()
   const tenants = useTenants()
   const form = useForm<UserForm>(
     user
-      ? { ...EMPTY, username: user.username, nickname: user.nickname, email: user.email ?? '', phone: user.phone ?? '', enabled: user.enabled, role_ids: user.roles.map((r) => r.id), tenant_id: user.tenant_id }
+      ? {
+        ...EMPTY,
+        username: user.username,
+        nickname: user.nickname,
+        email: user.email ?? '',
+        phone: user.phone ?? '',
+        enabled: user.enabled,
+        role_ids: user.roles.map((r) => r.id),
+        tenant_id: user.tenant_id,
+        dept_id: user.dept_id,
+        position_id: user.position_id,
+      }
       : EMPTY,
   )
   // A user holds roles of their own tenant only.
@@ -181,6 +210,38 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
               </Select>
             </Field>
           )}
+          <div className="grid grid-cols-2 gap-4">
+            <Field label={t.positions.department}>
+              <Select
+                items={[{ value: '', label: t.common.none }]}
+                value={form.value.dept_id == null ? '' : String(form.value.dept_id)}
+                onValueChange={(v) => form.set('dept_id', v ? Number(v) : null)}
+              >
+                <SelectTrigger className="w-full"><SelectValue placeholder={t.common.none} /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">{t.common.none}</SelectItem>
+                  {(deptData?.list ?? []).filter((d) => d.enabled).map((d) => (
+                    <SelectItem key={d.id} value={String(d.id)}>{d.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label={t.positions.position}>
+              <Select
+                items={[{ value: '', label: t.common.none }]}
+                value={form.value.position_id == null ? '' : String(form.value.position_id)}
+                onValueChange={(v) => form.set('position_id', v ? Number(v) : null)}
+              >
+                <SelectTrigger className="w-full"><SelectValue placeholder={t.common.none} /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="">{t.common.none}</SelectItem>
+                  {positions.filter((p) => p.enabled).map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>{p.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
           <Field label={t.users.roles}>
             <div className="flex flex-wrap gap-4">
               {roles.map((r) => (

@@ -29,6 +29,8 @@ impl MigratorTrait for Migrator {
             Box::new(Forms),
             Box::new(Tenants),
             Box::new(Queue),
+            Box::new(QueuePriority),
+            Box::new(OrgStructure),
         ]
     }
 }
@@ -579,6 +581,76 @@ impl MigrationTrait for Queue {
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in ["sys_exports", "sys_notifications", "sys_queue_jobs"] {
             manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Higher-priority jobs run before lower-priority ones that are equally due.
+struct QueuePriority;
+
+impl MigrationName for QueuePriority {
+    fn name(&self) -> &str {
+        "m20261224_000001_queue_priority"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for QueuePriority {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        add_column_if_missing(
+            manager,
+            "sys_queue_jobs",
+            ColumnDef::new(Alias::new("priority")).integer().not_null().default(0).to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter().table(Alias::new("sys_queue_jobs")).drop_column(Alias::new("priority")).to_owned(),
+            )
+            .await
+    }
+}
+
+/// Departments, positions, and user org fields.
+struct OrgStructure;
+
+impl MigrationName for OrgStructure {
+    fn name(&self) -> &str {
+        "m20261224_000001_org_structure"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for OrgStructure {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, department::Entity).await?;
+        create(manager, position::Entity).await?;
+        add_column_if_missing(
+            manager,
+            "sys_users",
+            ColumnDef::new(Alias::new("dept_id")).big_integer().null().to_owned(),
+        )
+        .await?;
+        add_column_if_missing(
+            manager,
+            "sys_users",
+            ColumnDef::new(Alias::new("position_id")).big_integer().null().to_owned(),
+        )
+        .await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_positions", "sys_departments"] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        for column in ["dept_id", "position_id"] {
+            manager
+                .alter_table(Table::alter().table(Alias::new("sys_users")).drop_column(Alias::new(column)).to_owned())
+                .await?;
         }
         Ok(())
     }

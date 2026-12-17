@@ -63,6 +63,8 @@ export function childSizes(el: Element | null | undefined): Size[] {
 /** Page component → the id of its main DataTable. */
 export const PAGE_TABLES: Record<string, string> = {
   'system/users': 'users',
+  'system/departments': 'departments',
+  'system/positions': 'positions',
   'system/roles': 'roles',
   'system/apis': 'apis',
   'system/logs': 'logs',

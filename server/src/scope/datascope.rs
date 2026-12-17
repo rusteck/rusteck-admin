@@ -6,15 +6,18 @@ use std::collections::BTreeSet;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
 use crate::{
-    entity::{role, role_data_role, user, user_role},
+    entity::{department, role, role_data_role, user, user_role},
     error::AppError,
     middleware::CurrentUser,
+    modules::departments::subtree,
 };
 
 pub const ALL: &str = "all";
 pub const ROLES: &str = "roles";
 pub const SELF: &str = "self";
-pub const SCOPES: [&str; 3] = [ALL, ROLES, SELF];
+pub const DEPT: &str = "dept";
+pub const DEPT_TREE: &str = "dept_and_below";
+pub const SCOPES: [&str; 5] = [ALL, ROLES, SELF, DEPT, DEPT_TREE];
 
 /// User ids whose records `current` may see; `None` means everyone.
 ///
@@ -49,25 +52,66 @@ async fn users_by_role(db: &DatabaseConnection, current: &CurrentUser) -> Result
         return Ok(None);
     }
     let roles = role::Entity::find().filter(role::Column::Id.is_in(current.role_ids.clone())).all(db).await?;
-    if roles.is_empty() || roles.iter().any(|r| r.data_scope == ALL) {
-        // No roles means no permissions at all, so lists are already out of reach.
+    if roles.is_empty() {
+        return Ok(Some(vec![current.id]));
+    }
+    if roles.iter().any(|r| r.data_scope == ALL) {
         return Ok(None);
     }
-    let scoped: Vec<i64> = roles.iter().filter(|r| r.data_scope == ROLES).map(|r| r.id).collect();
-    let targets: Vec<i64> = role_data_role::Entity::find()
-        .filter(role_data_role::Column::RoleId.is_in(scoped))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|r| r.target_role_id)
-        .collect();
-    let mut users: BTreeSet<i64> = user_role::Entity::find()
-        .filter(user_role::Column::RoleId.is_in(targets))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|ur| ur.user_id)
-        .collect();
+    let me = user::Entity::find_by_id(current.id).one(db).await?;
+    let mut users: BTreeSet<i64> = BTreeSet::new();
+    for r in &roles {
+        match r.data_scope.as_str() {
+            ROLES => {
+                let targets: Vec<i64> = role_data_role::Entity::find()
+                    .filter(role_data_role::Column::RoleId.eq(r.id))
+                    .all(db)
+                    .await?
+                    .into_iter()
+                    .map(|row| row.target_role_id)
+                    .collect();
+                if !targets.is_empty() {
+                    let ids: Vec<i64> = user_role::Entity::find()
+                        .filter(user_role::Column::RoleId.is_in(targets))
+                        .all(db)
+                        .await?
+                        .into_iter()
+                        .map(|ur| ur.user_id)
+                        .collect();
+                    users.extend(ids);
+                }
+            }
+            DEPT => {
+                if let Some(dept_id) = me.as_ref().and_then(|u| u.dept_id) {
+                    let ids: Vec<i64> = user::Entity::find()
+                        .filter(user::Column::DeptId.eq(dept_id))
+                        .select_only()
+                        .column(user::Column::Id)
+                        .into_tuple()
+                        .all(db)
+                        .await?;
+                    users.extend(ids);
+                }
+            }
+            DEPT_TREE => {
+                if let Some(dept_id) = me.as_ref().and_then(|u| u.dept_id) {
+                    let tenant = me.as_ref().map(|u| u.tenant_id).unwrap_or(0);
+                    let depts =
+                        department::Entity::find().filter(department::Column::TenantId.eq(tenant)).all(db).await?;
+                    let dept_ids = subtree(&depts, dept_id);
+                    let ids: Vec<i64> = user::Entity::find()
+                        .filter(user::Column::DeptId.is_in(dept_ids))
+                        .select_only()
+                        .column(user::Column::Id)
+                        .into_tuple()
+                        .all(db)
+                        .await?;
+                    users.extend(ids);
+                }
+            }
+            _ => {}
+        }
+    }
     users.insert(current.id);
     Ok(Some(users.into_iter().collect()))
 }
