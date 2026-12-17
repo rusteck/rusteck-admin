@@ -107,7 +107,11 @@ export default function PositionsPage() {
             <Button variant="ghost" size="icon" onClick={() => setEditing({ position: p })}><Pencil className="size-4" /></Button>
           )}
           {can('system:position:delete') && (
-            <ConfirmButton variant="ghost" size="icon" message={fmt(t.positions.deleteConfirm, { name: p.name })} onConfirm={() => remove.mutate(p.id)} />
+            <ConfirmButton
+              title={fmt(t.positions.deleteConfirm, { name: p.name })}
+              description={t.common.cannotUndo}
+              onConfirm={() => remove.mutate(p.id)}
+            />
           )}
         </div>
       ),
@@ -123,7 +127,7 @@ export default function PositionsPage() {
       <Card>
         <CardContent className="grid gap-4 pt-6">
           <SearchInput value={keyword} onChange={setKeyword} placeholder={t.positions.searchPlaceholder} className="max-w-sm" />
-          <DataTable id="positions" columns={columns} rows={rows} loading={query.isLoading} />
+          <DataTable id="positions" columns={columns} rows={rows} rowKey={(p) => p.id} loading={query.isLoading} />
         </CardContent>
       </Card>
       {editing && <PositionDialog position={editing.position} onClose={() => setEditing(null)} />}

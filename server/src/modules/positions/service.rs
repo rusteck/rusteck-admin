@@ -15,17 +15,13 @@ use crate::{
 };
 
 pub async fn find(state: &AppState, current: &CurrentUser, id: i64) -> Result<position::Model, AppError> {
-    let p = position::Entity::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("position"))?;
+    let p = position::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("position"))?;
     tenant::ensure_own(current, p.tenant_id, "position")?;
     Ok(p)
 }
 
 pub async fn list(state: &AppState, current: &CurrentUser) -> Result<Vec<PositionVo>, AppError> {
-    let mut q =
-        position::Entity::find().order_by_asc(position::Column::Sort).order_by_asc(position::Column::Id);
+    let mut q = position::Entity::find().order_by_asc(position::Column::Sort).order_by_asc(position::Column::Id);
     if let Some(t) = tenant::scope(current) {
         q = q.filter(position::Column::TenantId.eq(t));
     }
@@ -44,12 +40,7 @@ pub async fn list(state: &AppState, current: &CurrentUser) -> Result<Vec<Positio
         .collect())
 }
 
-async fn validate_code(
-    state: &AppState,
-    tenant_id: i64,
-    code: &str,
-    self_id: Option<i64>,
-) -> Result<(), AppError> {
+async fn validate_code(state: &AppState, tenant_id: i64, code: &str, self_id: Option<i64>) -> Result<(), AppError> {
     let clash = position::Entity::find()
         .filter(position::Column::Code.eq(code))
         .filter(position::Column::TenantId.eq(tenant_id))
@@ -86,12 +77,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: PositionReq) -
     Ok(created.id)
 }
 
-pub async fn update(
-    state: &AppState,
-    current: &CurrentUser,
-    id: i64,
-    req: PositionReq,
-) -> Result<(), AppError> {
+pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: PositionReq) -> Result<(), AppError> {
     let name = req.name.trim().to_string();
     let code = req.code.trim().to_string();
     if name.is_empty() || code.is_empty() {

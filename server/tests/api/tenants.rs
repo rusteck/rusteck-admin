@@ -115,19 +115,35 @@ async fn tenants_are_kept_apart() {
     call(&app, Method::PUT, &format!("/api/tenants/{tenant}"), Some(&admin), Some(on)).await;
 
     // Destroy removes the tenant and its people; needs the exact name.
-    let (code, _) =
-        call(&app, Method::POST, &format!("/api/tenants/{tenant}/destroy"), Some(&admin), Some(json!({"confirm": "wrong"})))
-            .await;
+    let (code, _) = call(
+        &app,
+        Method::POST,
+        &format!("/api/tenants/{tenant}/destroy"),
+        Some(&admin),
+        Some(json!({"confirm": "wrong"})),
+    )
+    .await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
-    let (code, _) =
-        call(&app, Method::POST, &format!("/api/tenants/{tenant}/destroy"), Some(&admin), Some(json!({"confirm": "Acme"})))
-            .await;
+    let (code, _) = call(
+        &app,
+        Method::POST,
+        &format!("/api/tenants/{tenant}/destroy"),
+        Some(&admin),
+        Some(json!({"confirm": "Acme"})),
+    )
+    .await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(call(&app, Method::GET, "/api/tenants", Some(&admin), None).await.1["data"]["total"], 0);
     assert_ne!(
-        call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": "acme_admin", "password": "123456"})))
-            .await
-            .0,
+        call(
+            &app,
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "acme_admin", "password": "123456"}))
+        )
+        .await
+        .0,
         StatusCode::OK
     );
 }
