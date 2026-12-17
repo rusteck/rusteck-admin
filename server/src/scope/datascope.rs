@@ -32,7 +32,7 @@ pub async fn visible_users(db: &DatabaseConnection, current: &CurrentUser) -> Re
 
 /// A tenant user's fellow users; `None` for the platform.
 async fn within_tenant(db: &DatabaseConnection, current: &CurrentUser) -> Result<Option<Vec<i64>>, AppError> {
-    let Some(tenant) = crate::tenant::scope(current) else { return Ok(None) };
+    let Some(tenant) = super::tenant::scope(current) else { return Ok(None) };
     let ids = user::Entity::find()
         .filter(user::Column::TenantId.eq(tenant))
         .select_only()
