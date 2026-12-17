@@ -2,7 +2,7 @@
 
 use axum::http::{Method, StatusCode};
 use rusteck_server::{auth::Jwt, build_app_with};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::common::*;
 
@@ -11,10 +11,19 @@ async fn writes_are_logged_with_full_path() {
     let app = app().await;
     let admin = login(&app, "admin").await;
     call(&app, Method::POST, "/api/apis/sync", Some(&admin), None).await;
-    // The log is written by a spawned task; give it a moment.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    let (_, logs) = call(&app, Method::GET, "/api/operation-logs", Some(&admin), None).await;
-    let first = &logs["data"]["list"][0];
+    // The log is written by a spawned task; wait until it shows up (MySQL CI can be slower).
+    let first = {
+        let mut last = serde_json::Value::Null;
+        for _ in 0..20 {
+            logs_written().await;
+            let (_, logs) = call(&app, Method::GET, "/api/operation-logs", Some(&admin), None).await;
+            last = logs["data"]["list"].as_array().and_then(|l| l.first()).cloned().unwrap_or(Value::Null);
+            if last["path"] == "/api/apis/sync" {
+                break;
+            }
+        }
+        last
+    };
     assert_eq!((first["method"].as_str(), first["path"].as_str()), (Some("POST"), Some("/api/apis/sync")));
 }
 
