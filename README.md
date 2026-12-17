@@ -1,24 +1,33 @@
 # rusteck
 
-<p align="center">
-  <strong>Open-source admin scaffold in Rust + React</strong><br/>
-  Separated frontend/backend · Solid RBAC · Plugins · One binary to deploy
-</p>
+**Open-source Rust admin dashboard scaffold** — backend in **Axum + SeaORM**, UI in **React 19 + shadcn/ui**.  
+Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, codegen, and multi-tenancy — then ship **one release binary** (API + SPA + Swagger).
 
 <p align="center">
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
+  <a href="https://github.com/rusteck/rusteck-admin/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/rusteck/rusteck-admin?style=social" /></a>
 </p>
 
 <p align="center">
   English | <a href="README.zh-CN.md">简体中文</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0">v0.1.0</a>
+  · <a href="docs/getting-started.md">Getting started</a>
 </p>
 
 ---
 
-The Rust ecosystem has long lacked a **well-integrated** admin scaffold — permissions, menus, codegen, plugins, tenancy and queues wired together — so teams rebuild the same plumbing.  
-**rusteck** exists to fill that gap: clone it, extend it, ship business features faster, and share the base as open source.
+The Rust ecosystem still lacks a **batteries-included admin scaffold**: auth, menus, per-route permissions, codegen, plugins, tenancy, and queues usually get rebuilt from scratch.  
+**rusteck** (this repo: [`rusteck-admin`](https://github.com/rusteck/rusteck-admin)) fills that gap — clone it, extend it, and spend time on product features instead of plumbing.
+
+| You get | |
+|---------|--|
+| **Stack** | Rust / Axum / SeaORM · React / TypeScript / Vite / shadcn/ui |
+| **Access control** | JWT + Argon2 · RBAC · button perms · data scopes · departments |
+| **Extensibility** | Compile-time plugins · codegen (`dto` / `service` / `api`) · `modules/` |
+| **Ops** | Docker demo · healthz/readyz/metrics · Postgres / MySQL / SQLite |
 
 | Docs | Link |
 |------|------|

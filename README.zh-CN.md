@@ -1,24 +1,33 @@
 # rusteck
 
-<p align="center">
-  <strong>Rust + React 的开源管理后台脚手架</strong><br/>
-  前后端分离 · 权限完善 · 插件可扩展 · 单二进制部署
-</p>
+**开源 Rust 管理后台脚手架** — 后端 **Axum + SeaORM**，前端 **React 19 + shadcn/ui**。  
+JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **一个二进制** 同时提供 API + 前端 + Swagger。
 
 <p align="center">
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
+  <a href="https://github.com/rusteck/rusteck-admin/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/rusteck/rusteck-admin?style=social" /></a>
 </p>
 
 <p align="center">
   <a href="README.md">English</a> | 简体中文
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0">v0.1.0</a>
+  · <a href="docs/getting-started.zh-CN.md">使用步骤</a>
 </p>
 
 ---
 
 Rust 生态里长期缺少一套「权限、菜单、代码生成、插件、租户、队列」真正打通的管理后台底座；业务团队往往要自己从零拼。  
-**rusteck** 就是为此而生：开箱可跑，扩展路径清晰，方便你把时间花在业务上，也方便开源给更多人复用。
+**rusteck**（仓库 [`rusteck-admin`](https://github.com/rusteck/rusteck-admin)）就是为此而生：开箱可跑，扩展路径清晰，把时间花在业务上。
+
+| 开箱即有 | |
+|---------|--|
+| **技术栈** | Rust / Axum / SeaORM · React / TypeScript / Vite / shadcn/ui |
+| **权限** | JWT + Argon2 · RBAC · 按钮权限 · 数据范围 · 部门岗位 |
+| **扩展** | 编译期插件 · 代码生成（`dto` / `service` / `api`）· `modules/` |
+| **运维** | Docker 演示 · healthz/readyz/metrics · Postgres / MySQL / SQLite |
 
 | 文档 | 链接 |
 |------|------|
