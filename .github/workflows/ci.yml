@@ -24,6 +24,53 @@ jobs:
       # Integration tests run on in-memory SQLite: no database service needed.
       - run: cargo test
 
+  # The same integration tests against real database servers; each test gets its own database.
+  server-db:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [postgres, mysql]
+        include:
+          - db: postgres
+            url: postgres://rusteck:rusteck@localhost:5432/postgres
+          - db: mysql
+            url: mysql://root:rusteck@127.0.0.1:3306/mysql
+    services:
+      postgres:
+        image: ${{ matrix.db == 'postgres' && 'postgres:17-alpine' || '' }}
+        env:
+          POSTGRES_USER: rusteck
+          POSTGRES_PASSWORD: rusteck
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U rusteck" --health-interval 2s --health-retries 30
+      mysql:
+        image: ${{ matrix.db == 'mysql' && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: rusteck
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -prusteck" --health-interval 2s --health-retries 60
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo test
+        env:
+          TEST_DATABASE_URL: ${{ matrix.url }}
+          TEST_REDIS_URL: redis://127.0.0.1:6379
+
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -42,4 +89,5 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm test
       - run: pnpm build

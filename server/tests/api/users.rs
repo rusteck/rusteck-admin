@@ -1,0 +1,97 @@
+//! User management.
+
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+
+use crate::common::*;
+
+#[tokio::test]
+async fn batch_user_status_and_delete() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let (_, created) = call(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&admin),
+        Some(json!({"username": "amy", "password": "123456", "nickname": ""})),
+    )
+    .await;
+    let amy = created["data"].as_i64().unwrap();
+
+    let (status, _) =
+        call(&app, Method::PUT, "/api/users/status", Some(&admin), Some(json!({"ids": [1], "enabled": false}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "cannot disable yourself");
+
+    let (status, body) =
+        call(&app, Method::PUT, "/api/users/status", Some(&admin), Some(json!({"ids": [amy], "enabled": false}))).await;
+    assert_eq!((status, body["data"].as_u64()), (StatusCode::OK, Some(1)));
+    let (_, list) = call(&app, Method::GET, "/api/users?enabled=false", Some(&admin), None).await;
+    assert_eq!(list["data"]["total"], 1);
+
+    let (status, _) = call(&app, Method::DELETE, "/api/users", Some(&admin), Some(json!({"ids": [1, amy]}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "batch delete refuses your own account");
+    let (status, body) = call(&app, Method::DELETE, "/api/users", Some(&admin), Some(json!({"ids": [amy]}))).await;
+    assert_eq!((status, body["data"].as_u64()), (StatusCode::OK, Some(1)));
+}
+
+#[tokio::test]
+async fn users_filter_by_role() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let (_, roles) = call(&app, Method::GET, "/api/roles", Some(&admin), None).await;
+    let user_role = roles["data"].as_array().unwrap().iter().find(|r| r["code"] == "user").unwrap()["id"].clone();
+    let (_, list) = call(&app, Method::GET, &format!("/api/users?role_id={user_role}"), Some(&admin), None).await;
+    let names: Vec<&str> =
+        list["data"]["list"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
+    assert_eq!(names, ["demo"]);
+}
+
+#[tokio::test]
+async fn users_export_and_import() {
+    use rusteck_server::excel;
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+
+    let (status, bytes) = download(&app, "/api/users/export?keyword=demo", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = excel::read_rows(&bytes).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0]["username"].as_str(), rows[0]["roles"].as_str()), ("demo", "user"));
+
+    let sheet = excel::workbook(
+        "users",
+        &["username", "nickname", "roles", "password", "enabled"],
+        vec![
+            vec!["imported".into(), "Imported".into(), "user".into(), "secret-123".into(), "no".into()],
+            vec!["demo".into(), "".into(), "".into(), "secret-123".into(), "".into()],
+            vec!["weak".into(), "".into(), "".into(), "123".into(), "".into()],
+            vec!["badrole".into(), "".into(), "nope".into(), "secret-123".into(), "".into()],
+        ],
+    )
+    .unwrap();
+    let (status, body) = upload(&app, "/api/users/import", &admin, "users.xlsx", &sheet).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["data"]["created"].clone(), body["data"]["skipped"].clone()), (json!(1), json!(1)));
+    let errors: Vec<u64> =
+        body["data"]["errors"].as_array().unwrap().iter().map(|e| e["row"].as_u64().unwrap()).collect();
+    assert_eq!(errors, [4, 5]);
+
+    let (_, users) = call(&app, Method::GET, "/api/users?keyword=imported", Some(&admin), None).await;
+    let u = &users["data"]["list"][0];
+    assert_eq!((u["enabled"].as_bool(), u["roles"][0]["code"].as_str()), (Some(false), Some("user")));
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({"username": "imported", "password": "secret-123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "imported as disabled");
+
+    logs_written().await;
+    let (status, bytes) = download(&app, "/api/operation-logs/export", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!excel::read_rows(&bytes).unwrap().is_empty());
+}
