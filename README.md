@@ -2,8 +2,34 @@
 
 English | [简体中文](README.zh-CN.md)
 
-An admin scaffold in the spirit of [gin-vue-admin](https://github.com/flipped-aurora/gin-vue-admin),
-built with **Rust (Axum + SeaORM)** on the back end and **React + shadcn/ui** on the front end.
+**Open-source admin scaffold** in the spirit of [gin-vue-admin](https://github.com/flipped-aurora/gin-vue-admin):
+**Rust (Axum + SeaORM)** + **React + shadcn/ui**. Built to be forked, extended with plugins, and run as one binary.
+
+[Quick start](#try-it-in-one-minute) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [5‑minute plugin](docs/plugin-5min.zh-CN.md)
+
+### Why rusteck
+
+| | |
+|---|---|
+| **Performance** | Async Rust (Tokio / Axum), low RSS, suitable for dense multi-tenant installs |
+| **One deploy unit** | Release binary serves API + built UI (+ Swagger) |
+| **Extensible** | Compile-time plugins, code generator (`dto` / `service` / `api`), `modules/` slices |
+| **Admin-complete** | RBAC, data scope, tenants, queue, jobs, media, Excel, notifications… |
+
+### Try it in one minute
+
+```bash
+docker compose --profile demo up --build
+```
+
+Open http://localhost:8080 → finish the setup wizard (token in `docker compose logs admin`).
+Or: `docker build -t rusteck-admin . && docker run --rm -p 8080:8080 -v rusteck-data:/data rusteck-admin`.
+
+Health: `GET /api/healthz` · Ready: `GET /api/readyz` · Metrics: `GET /api/metrics`.
+
+---
+
+## Features
 
 - **RBAC**: users ↔ roles ↔ menus / APIs, managed from the UI.
 - **API permissions per route**: each protected request is checked against the caller's roles by
@@ -100,18 +126,22 @@ built with **Rust (Axum + SeaORM)** on the back end and **React + shadcn/ui** on
 
 ## Try it with Docker
 
+**Compose demo** (build + run, SQLite volume, `DEMO_MODE=true`):
+
+```bash
+docker compose --profile demo up --build
+```
+
+**Plain image**:
+
 ```bash
 docker build -t rusteck-admin .
+docker run --rm -p 8080:8080 -e JWT_SECRET=change-me -v rusteck-data:/data rusteck-admin
 ```
 
-```bash
-docker run --rm -p 8080:8080 -v rusteck-data:/data rusteck-admin
-```
-
-Open http://localhost:8080: the first visit runs the setup wizard, which asks for the setup token
-the server prints on start (`docker logs <container>`, the line with `/setup?token=`). The image uses
-SQLite in the `/data` volume, so nothing else is needed. Set `JWT_SECRET` to keep sessions across restarts, and
-`DATABASE_URL` to use PostgreSQL or MySQL instead.
+Open http://localhost:8080: the first visit runs the setup wizard (setup token in the container log,
+line with `/setup?token=`). Set a real `JWT_SECRET` for any shared host; set `DATABASE_URL` for
+PostgreSQL or MySQL. See [docs/release.zh-CN.md](docs/release.zh-CN.md) for a public-demo checklist.
 
 ## Development setup
 
@@ -296,8 +326,11 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] Departments / positions, data scopes `dept` / `dept_and_below`
 - [x] Field-level 422 validation, `/api/healthz` `/api/readyz` `/api/metrics`, request IDs
 - [x] Queue priority, tenant export and destroy
+- [x] Open-source pack: CONTRIBUTING, SECURITY, Changelog, issue/PR templates, bench script, demo Compose profile
 
-Contributions are welcome. Please run the checks above before opening a pull request.
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Please run the checks above before opening a pull request.
+
+Latency smoke: [docs/benchmark.md](docs/benchmark.md) / `./scripts/bench.sh`.
 
 ## License
 
