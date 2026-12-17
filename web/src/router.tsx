@@ -6,6 +6,7 @@ import { LoginPage } from '@/views/login'
 import { SetupPage } from '@/views/setup'
 import { ForgotPage } from '@/views/forgot'
 import { FormFillPage } from '@/views/form-fill'
+import { NotificationsPage } from '@/views/notifications'
 import { useAuth } from '@/stores/auth'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -35,6 +36,7 @@ export const router = createBrowserRouter([
           { index: true, element: <HomeRedirect /> },
           // Forms from the form designer: any signed-in user may fill one in.
           { path: 'f/:key', element: <FormFillPage /> },
+          { path: 'notifications', element: <NotificationsPage /> },
           { path: '*', element: <DynamicPage /> },
         ],
       },

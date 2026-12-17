@@ -18,6 +18,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Switch } from '@/components/ui/switch'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { exportInBackground } from '@/lib/exports'
 import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime } from '@/lib/queries'
 import type { Page } from '@/lib/types'
@@ -161,7 +162,7 @@ function Answers({ form, onClose }: { form: Form; onClose: () => void }) {
             pagination={paging.props(query.data?.total ?? 0)}
             selection={can('system:form:delete') ? { selected, onChange: setSelected } : undefined}
             actions={
-              <Button variant="outline" size="sm" onClick={() => api.download(`/forms/${form.id}/submissions/export`).catch((e) => toast.error(errorMessage(e)))}>
+              <Button variant="outline" size="sm" onClick={() => exportInBackground(`/forms/${form.id}/submissions/export`)}>
                 <FileDown /> {t.common.export}
               </Button>
             }

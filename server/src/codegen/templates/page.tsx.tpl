@@ -11,6 +11,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { exportInBackground } from '@/lib/exports'
 import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime } from '@/lib/queries'
 import type { Page } from '@/lib/types'
@@ -111,7 +112,7 @@ __COLUMNS__    {
 __FILTERS__            actions={
               <>
                 {can('plugin:__NAME__:export') && (
-                  <Button variant="outline" size="sm" onClick={() => api.download('/plugins/__NAME__/export', params).catch((e) => toast.error(errorMessage(e)))}>
+                  <Button variant="outline" size="sm" onClick={() => exportInBackground('/plugins/__NAME__/export', params)}>
                     <Download /> {t.common.export}
                   </Button>
                 )}

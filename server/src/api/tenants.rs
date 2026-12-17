@@ -33,6 +33,7 @@ const PLATFORM_PAGES: &[&str] = &[
     "/system/params",
     "/system/settings",
     "/system/jobs",
+    "/system/queue",
     "/system/plugins",
     "/system/codegen",
     "/system/error-logs",

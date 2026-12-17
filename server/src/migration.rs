@@ -28,6 +28,7 @@ impl MigratorTrait for Migrator {
             Box::new(TokenScopes),
             Box::new(Forms),
             Box::new(Tenants),
+            Box::new(Queue),
         ]
     }
 }
@@ -555,5 +556,30 @@ impl MigrationTrait for Tenants {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.drop_table(Table::drop().table(Alias::new("sys_tenants")).if_exists().to_owned()).await
+    }
+}
+
+/// Background tasks, notifications and background exports.
+struct Queue;
+
+impl MigrationName for Queue {
+    fn name(&self) -> &str {
+        "m20261223_000001_queue"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Queue {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        create(manager, queue_job::Entity).await?;
+        create(manager, notification::Entity).await?;
+        create(manager, export::Entity).await
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in ["sys_exports", "sys_notifications", "sys_queue_jobs"] {
+            manager.drop_table(Table::drop().table(Alias::new(table)).if_exists().to_owned()).await?;
+        }
+        Ok(())
     }
 }

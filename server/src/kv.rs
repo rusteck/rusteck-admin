@@ -26,13 +26,17 @@ pub enum Event {
     Invalidate,
     /// System settings changed: read them again.
     Settings,
+    /// This user's notifications changed (`None`: possibly anyone's).
+    Notify(Option<i64>),
 }
 
 impl Event {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Invalidate => "invalidate",
-            Self::Settings => "settings",
+            Self::Invalidate => "invalidate".into(),
+            Self::Settings => "settings".into(),
+            Self::Notify(None) => "notify".into(),
+            Self::Notify(Some(user)) => format!("notify:{user}"),
         }
     }
 
@@ -40,7 +44,8 @@ impl Event {
         match s {
             "invalidate" => Some(Self::Invalidate),
             "settings" => Some(Self::Settings),
-            _ => None,
+            "notify" => Some(Self::Notify(None)),
+            _ => s.strip_prefix("notify:")?.parse().ok().map(|user| Self::Notify(Some(user))),
         }
     }
 }
@@ -236,6 +241,14 @@ impl Kv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_survive_the_wire() {
+        for e in [Event::Invalidate, Event::Settings, Event::Notify(None), Event::Notify(Some(7))] {
+            assert_eq!(Event::parse(&e.name()), Some(e));
+        }
+        assert_eq!(Event::parse("notify:x"), None);
+    }
 
     #[tokio::test]
     async fn memory_values_expire_and_take_once() {

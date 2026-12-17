@@ -36,6 +36,9 @@
 - **插件机制**：`Plugin` trait 打包数据表、接口、菜单、初始数据和定时任务处理器；前端页面和界面插槽
   （如仪表盘）按目录自动识别。`notice`（公告）为示例插件。插件可打包成 zip，在另一个项目的界面中导入。
 - **定时任务**：cron 表达式（支持秒）、立即执行、执行记录，处理器在代码中注册。
+- **任务队列**：邮件和导出在后台执行，任务存在数据库里，重启不丢；失败后逐次延长间隔重试，服务器宕机时由其他实例接手，
+  最终失败的任务可查看原因并重试。插件可以注册自己的任务。
+- **站内通知**：右上角铃铛显示未读数，新消息实时弹出（SSE），并有通知中心；可发给所有人、指定角色或选中的用户，代码中也可发送。
 - **字典与参数**：字典项带颜色标签，用于表单与表格；键值参数，部分可公开（站点名称、页脚）。
 - **文件 / 媒体库**：类型白名单和大小限制，网格 / 列表视图，头像上传，多级分类与批量移动；存本地磁盘或
   任意 S3 兼容存储；大文件分片上传，可断点续传。
@@ -124,7 +127,7 @@ cd server && cargo build --release
 ## 配置
 
 完整列表见英文 README 的 Configuration 一节。常用项：`DATABASE_URL`（不设且 `DATABASE_FILE`（默认 `data/database.url`）里也没有时，服务端以“选择数据库”模式启动，在浏览器 `/setup` 里选择数据库、测试连接、自动建库并保存）、`DATABASE_URL_<别名>`（更多数据库，如 `DATABASE_URL_REPORTS`；代码生成时可让模块的表放在该库）、`JWT_SECRET`（生产环境务必设置）、
-`STATIC_DIR`、`UPLOAD_DIR` / `UPLOAD_MAX_MB`、`CAPTCHA_AFTER_FAILURES`、`SINGLE_LOGIN`、`SCHEDULER`（默认开启定时任务）、
+`STATIC_DIR`、`UPLOAD_DIR` / `UPLOAD_MAX_MB`、`CAPTCHA_AFTER_FAILURES`、`SINGLE_LOGIN`、`SCHEDULER`（默认开启定时任务）、`QUEUE_WORKERS`（本进程同时执行的后台任务数，默认 4；设为 0 则交给其他实例，至少要有一个实例执行）、
 `STORAGE=s3` 加 `S3_BUCKET` / `S3_ENDPOINT` / `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`（上传文件存到任意 S3 兼容存储：AWS S3、MinIO、RustFS、R2、阿里云 OSS、腾讯云 COS，OSS/COS 需 `S3_VIRTUAL_HOSTED=true`）、
 `SMTP_HOST` / `SMTP_FROM` / `SMTP_USER` / `SMTP_PASSWORD`（发信，用于找回密码验证码；465 端口设 `SMTP_SECURITY=tls`）、`DEMO_MODE`（公开演示站：登录页显示演示账号）、
 `REDIS_URL`（多实例部署时必填：验证码、登录失败次数、找回密码验证码共享，权限与系统配置的修改即时同步到所有实例；使用 S3 类存储时分片上传的临时分片也存在桶里，各实例共用；本地存储则需把 `UPLOAD_DIR` 和 `UPLOAD_DIR.parts` 放在共享磁盘上）、`SETUP_TOKEN`（初始化令牌，不设则每次启动随机生成并打印在日志里）、`ANTHROPIC_API_KEY`（开启 AI 辅助，默认模型 `claude-opus-5-5`，`ANTHROPIC_BASE_URL` 可指向代理）、`OPENAI_API_KEY` / `OPENAI_BASE_URL` / `AI_MODEL`（改用任意 OpenAI 兼容接口；两种密钥都设时用 `AI_PROVIDER=anthropic|openai` 指定）、`CODEGEN_ROOT`（代码生成器写入的仓库根目录，不设则只能预览；**仅用于开发环境**）。
@@ -141,12 +144,14 @@ cd server && cargo build --release
 
 ## 新增功能
 
+**第一次使用？跟着[业务模块教程](docs/business-module.zh-CN.md)做一遍**：从建表到上线的完整示例，包含业务动作、后台任务、通知、定时任务和测试。
+
 **用代码生成器**（*系统管理 → 代码生成器*，以 `CODEGEN_ROOT=..` 启动后端）：填写字段或从数据表导入，预览后
 点「生成到项目」，再重启 `cargo run`。会生成 `server/src/plugins/<name>/` 和 `web/src/pages/plugins/<name>/index.tsx`，
 自动登记到 `server/src/plugins/mod.rs`，菜单和按钮只初始化一次。生成的代码可以随意修改。
 
 **手写插件**：实现 `Plugin`（参考 `server/src/plugins/notice/`），登记到 `plugins::installed()`。`migrate` 建表，
-`pages` 加菜单，`routes` / `session_routes` 加接口，`jobs` 加任务处理器。页面放在 `web/src/pages/plugins/<name>/`；
+`pages` 加菜单，`routes` / `session_routes` 加接口，`jobs` 加定时任务处理器，`tasks` 加后台任务。页面放在 `web/src/pages/plugins/<name>/`；
 要往界面插槽注入组件，在 `web/src/plugins/<name>/index.tsx` 导出 `slots`。
 
 **在核心中新增**：
@@ -171,7 +176,7 @@ cd web && pnpm lint && pnpm test && pnpm build
 每个测试会在该服务器上新建一个 `rusteck_t_*` 数据库：
 
 ```bash
-cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgres cargo test --test rbac
+cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgres cargo test --test api
 ```
 
 ## 路线图
@@ -185,6 +190,7 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] 界面化系统配置、邮件找回密码、配置导入导出
 - [x] Redis 多实例、API 令牌、错误日志、媒体分类、导出模板、自定义生成模板
 - [x] 多租户、表单设计器、AI 辅助（Claude / OpenAI 兼容）、MCP 服务、插件打包、令牌范围与限流、多数据库与浏览器中选择数据库
+- [x] 任务队列与失败重试、后台导出、实时站内通知
 
 欢迎贡献，提 PR 前请先跑通上面的检查。
 

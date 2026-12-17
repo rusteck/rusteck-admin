@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { exportInBackground } from '@/lib/exports'
 import { errorMessage } from '@/lib/queries'
 
 interface Available { key: string; name: string; table_name: string; params: string[]; can_import: boolean }
@@ -45,9 +46,9 @@ export function TemplateExportMenu({ table, query, onImported }: { table: string
   })
   if (!data.length) return null
   const run = async (tpl: Available, what: 'export' | 'sample') => {
+    if (what === 'export') return exportInBackground(`/export-templates/${tpl.key}/export`, Object.fromEntries(tpl.params.map((p) => [p, query?.[p]])))
     try {
-      const params = Object.fromEntries(tpl.params.map((p) => [p, query?.[p]]))
-      await api.download(`/export-templates/${tpl.key}/${what}`, what === 'export' ? params : undefined)
+      await api.download(`/export-templates/${tpl.key}/sample`)
     } catch (e) {
       toast.error(errorMessage(e))
     }

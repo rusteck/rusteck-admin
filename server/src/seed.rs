@@ -252,6 +252,28 @@ const PLUGIN_PAGES: &[Page] = &[page(
     &[("Import package", "system:plugin:import"), ("Download package", "system:plugin:package")],
 )];
 
+/// The task queue, and the button that sends notifications from the users page.
+const QUEUE_PAGES: &[Page] = &[
+    page(
+        "/ops",
+        "Task Queue",
+        "/system/queue",
+        Some("system/queue"),
+        "Layers",
+        14,
+        &[("Retry", "system:queue:retry"), ("Delete", "system:queue:delete")],
+    ),
+    page(
+        "/org",
+        "Users",
+        "/system/users",
+        Some("system/users"),
+        "Users",
+        1,
+        &[("Send notification", "system:notification:send")],
+    ),
+];
+
 const JOB_PAGES: &[Page] = &[page(
     "/system",
     "Jobs",
@@ -267,7 +289,7 @@ const JOB_PAGES: &[Page] = &[page(
     ],
 )];
 
-/// Housekeeping jobs. Only the token cleanup is on: deleting logs is the owner's call.
+/// Housekeeping jobs. Those for leftovers are on; deleting logs is the owner's call.
 async fn default_jobs(txn: &DatabaseTransaction) -> anyhow::Result<()> {
     use crate::entity::job;
     let jobs = [
@@ -276,6 +298,9 @@ async fn default_jobs(txn: &DatabaseTransaction) -> anyhow::Result<()> {
         ("Clean login logs", "clean_login_logs", "10 3 * * *", r#"{"keep_days":90}"#, false),
         ("Clean job runs", "clean_job_logs", "20 3 * * *", r#"{"keep_days":30}"#, false),
         ("Clean resolved errors", "clean_error_logs", "30 3 * * *", r#"{"keep_days":90}"#, false),
+        ("Clean finished tasks", "clean_queue_jobs", "40 3 * * *", r#"{"keep_days":7}"#, true),
+        ("Clean old exports", "clean_exports", "15 * * * *", "{}", true),
+        ("Clean read notifications", "clean_notifications", "50 3 * * *", r#"{"keep_days":90}"#, false),
     ];
     let now = Utc::now();
     for (name, handler, cron, args, enabled) in jobs {
@@ -574,6 +599,7 @@ const STEPS: &[&str] = &[
     "forms",
     "tenants",
     "menu_groups",
+    "queue",
 ];
 
 async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Result<()> {
@@ -594,6 +620,11 @@ async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Re
         "forms" => ensure_pages(txn, FORM_PAGES).await,
         "tenants" => ensure_pages(txn, TENANT_PAGES).await,
         "menu_groups" => menu_groups(txn).await,
+        "queue" => {
+            ensure_pages(txn, QUEUE_PAGES).await?;
+            // Adds the clean-up jobs for tasks, exports and notifications.
+            default_jobs(txn).await
+        }
         "error_logs" => {
             ensure_pages(txn, ERROR_LOG_PAGES).await?;
             // Adds the new cleanup job to installs that already have the others.

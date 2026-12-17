@@ -56,8 +56,13 @@ impl Jwt {
     }
 
     pub fn issue(&self, user_id: i64, username: &str, version: i32) -> anyhow::Result<Issued> {
+        self.issue_for(user_id, username, version, self.expire_hours() * 3600)
+    }
+
+    /// A token for so many seconds, e.g. for a background task acting as its user.
+    pub fn issue_for(&self, user_id: i64, username: &str, version: i32, seconds: i64) -> anyhow::Result<Issued> {
         let now = Utc::now().timestamp();
-        let exp = now + self.expire_hours() * 3600;
+        let exp = now + seconds;
         let claims = Claims {
             sub: user_id,
             username: username.to_string(),

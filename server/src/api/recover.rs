@@ -11,6 +11,7 @@ use sea_orm::{
     sea_query::{Expr, ExprTrait, Func},
 };
 use serde::Deserialize;
+use serde_json::json;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -18,6 +19,7 @@ use crate::{
     auth::hash_password,
     entity::user,
     error::{ApiResult, AppError, ok_empty},
+    queue::Push,
     security::ResetCode,
     state::AppState,
 };
@@ -50,7 +52,9 @@ fn mail_off() -> AppError {
 /// belongs to an account.
 #[utoipa::path(post, path = "/auth/forgot", tag = "auth", request_body = ForgotReq)]
 async fn forgot(State(state): State<AppState>, Json(req): Json<ForgotReq>) -> ApiResult<()> {
-    let mailer = state.mailer.clone().ok_or_else(mail_off)?;
+    if state.mailer.is_none() {
+        return Err(mail_off());
+    }
     let key = req.email.trim().to_lowercase();
     // One mail a minute per address.
     if key.is_empty() || !state.kv.claim(&format!("reset-sent:{key}"), Duration::from_secs(60)).await? {
@@ -72,10 +76,11 @@ async fn forgot(State(state): State<AppState>, Json(req): Json<ForgotReq>) -> Ap
         name = account.nickname,
     );
     let to = account.email.clone().unwrap_or_default();
-    // Sent in the background, so the answer takes as long whether or not the address is known.
+    // Queued in the background, so the answer takes as long whether or not the address is known.
+    let mail = json!({"to": to, "subject": "Your password reset code", "body": body});
     tokio::spawn(async move {
-        if let Err(e) = mailer.send(&to, "Your password reset code", body).await {
-            tracing::warn!(error = %e, "could not send the password reset mail");
+        if let Err(e) = Push::new("send_mail", &mail).sensitive().dispatch(&state).await {
+            tracing::warn!(error = %e, "could not queue the password reset mail");
         }
     });
     ok_empty()

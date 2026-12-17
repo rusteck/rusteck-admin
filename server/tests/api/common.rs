@@ -1,0 +1,117 @@
+//! Shared by every test: a seeded app on its own database, and requests against it.
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Method, Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use rusteck_server::{auth::Jwt, build_app};
+use sea_orm::Database;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+/// In-memory SQLite, or a fresh database on the server `TEST_DATABASE_URL` points at
+/// (`postgres://…/postgres`, `mysql://…/mysql`); databases are named `rusteck_t_*`.
+pub async fn test_db() -> sea_orm::DatabaseConnection {
+    use sea_orm::{ConnectOptions, ConnectionTrait};
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        return Database::connect("sqlite::memory:").await.unwrap();
+    };
+    let name = format!("rusteck_t_{}", uuid::Uuid::new_v4().simple());
+    let server = Database::connect(ConnectOptions::new(&url).max_connections(1).to_owned()).await.unwrap();
+    server.execute_unprepared(&format!("CREATE DATABASE {name}")).await.unwrap();
+    server.close().await.unwrap();
+    let (base, _) = url.rsplit_once('/').unwrap();
+    Database::connect(ConnectOptions::new(format!("{base}/{name}")).max_connections(4).to_owned()).await.unwrap()
+}
+
+/// Operation logs are written in the background, after the response.
+pub async fn logs_written() {
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+}
+
+pub async fn app() -> Router {
+    let db = test_db().await;
+    build_app(db, Jwt::new("test-secret", 1)).await.unwrap()
+}
+
+pub async fn call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    if let Some(t) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    let req = match body {
+        Some(b) => req.header(header::CONTENT_TYPE, "application/json").body(Body::from(b.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+pub async fn login(app: &Router, username: &str) -> String {
+    let (status, body) =
+        call(app, Method::POST, "/api/auth/login", None, Some(json!({"username": username, "password": "123456"})))
+            .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["data"]["token"].as_str().unwrap().to_string()
+}
+
+pub async fn upload(app: &Router, uri: &str, token: &str, name: &str, bytes: &[u8]) -> (StatusCode, Value) {
+    let boundary = "rusteck-test-boundary";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+pub async fn api_id(app: &Router, admin: &str, method: &str, path: &str) -> Value {
+    let (_, apis) = call(app, Method::GET, "/api/apis?page_size=500", Some(admin), None).await;
+    apis["data"]["list"].as_array().unwrap().iter().find(|a| a["path"] == path && a["method"] == method).unwrap()["id"]
+        .clone()
+}
+
+pub async fn role_id(app: &Router, admin: &str, code: &str) -> Value {
+    let (_, roles) = call(app, Method::GET, "/api/roles", Some(admin), None).await;
+    roles["data"].as_array().unwrap().iter().find(|r| r["code"] == code).unwrap()["id"].clone()
+}
+
+pub async fn download(app: &Router, uri: &str, token: &str) -> (StatusCode, Vec<u8>) {
+    let req = Request::get(uri).header(header::AUTHORIZATION, format!("Bearer {token}")).body(Body::empty()).unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    (res.status(), res.into_body().collect().await.unwrap().to_bytes().to_vec())
+}
+
+pub async fn raw(app: &Router, method: Method, uri: &str, token: &str, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    (res.status(), res.into_body().collect().await.unwrap().to_bytes().to_vec())
+}

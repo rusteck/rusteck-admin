@@ -12,7 +12,7 @@ const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1
 
 // Lookup tables from server text (menu titles, error messages) to the UI language: English can
 // leave entries out, since the server already speaks it.
-const LOOKUPS = ['menus.', 'serverErrors.']
+const LOOKUPS = ['menus.', 'serverErrors.', 'systemMessages.']
 const fixed = ([k]: [string, string]) => !LOOKUPS.some((p) => k.startsWith(p))
 
 describe('translations', () => {
