@@ -23,9 +23,22 @@ async fn healthz_and_readyz_are_public() {
 }
 
 #[tokio::test]
-async fn metrics_is_plain_prometheus() {
+async fn metrics_requires_permission_and_is_prometheus() {
     let app = app().await;
-    let req = Request::builder().method(Method::GET).uri("/api/metrics").body(Body::empty()).unwrap();
+    let anon = Request::builder().method(Method::GET).uri("/api/metrics").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(anon).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    let demo = login(&app, "demo").await;
+    let (status, _) = call(&app, Method::GET, "/api/metrics", Some(&demo), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let admin = login(&app, "admin").await;
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/metrics")
+        .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+        .body(Body::empty())
+        .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     assert_eq!(

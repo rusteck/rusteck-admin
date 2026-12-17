@@ -55,7 +55,8 @@ docker compose --profile demo up --build
 
 | 探针 | 地址 |
 |------|------|
-| 存活 / 就绪 / 指标 | `/api/healthz` · `/api/readyz` · `/api/metrics` |
+| 存活 / 就绪（公开） | `/api/healthz` · `/api/readyz` |
+| 指标（需鉴权） | `/api/metrics` — 需带权限的 Bearer Token |
 | 接口文档 | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > 对外演示请更换真实 `JWT_SECRET`；生产建议使用 PostgreSQL / MySQL。

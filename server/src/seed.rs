@@ -766,6 +766,11 @@ const GRANT_STEPS: &[(&str, &[Inherit])] = &[
             (("POST", "/api/ai/codegen"), ("POST", "/api/codegen/preview")),
         ],
     ),
+    (
+        // Metrics expose queue depth; same audience as the server monitor page.
+        "grant:metrics",
+        &[(("GET", "/api/metrics"), ("GET", "/api/system/server"))],
+    ),
 ];
 
 /// Applies the [`GRANT_STEPS`] not yet recorded. Returns how many role grants were added.
