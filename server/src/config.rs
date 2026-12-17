@@ -84,7 +84,9 @@ impl Config {
                 }
             },
             None => {
-                tracing::warn!("JWT_SECRET is not set; using a random secret, so sessions end when the server restarts");
+                tracing::warn!(
+                    "JWT_SECRET is not set; using a random secret, so sessions end when the server restarts"
+                );
                 random_secret()
             }
         };

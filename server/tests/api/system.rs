@@ -53,13 +53,10 @@ async fn dictionaries_and_public_params() {
 
 #[tokio::test]
 async fn setup_wizard_runs_once_and_replaces_defaults() {
-    let app = rusteck_server::build_app_with(
-        test_db().await,
-        Jwt::new("test-secret", 1),
-        test_settings_pending_setup(),
-    )
-    .await
-    .unwrap();
+    let app =
+        rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), test_settings_pending_setup())
+            .await
+            .unwrap();
     let (_, status) = call(&app, Method::GET, "/api/setup", None, None).await;
     assert_eq!(status["data"]["required"], true);
     // Default accounts must not work before the wizard finishes (setup token would be pointless).
@@ -99,10 +96,8 @@ async fn setup_wizard_runs_once_and_replaces_defaults() {
 
 #[tokio::test]
 async fn setup_token_is_required_when_configured() {
-    let settings = rusteck_server::Settings {
-        setup_token: Some("s3t-up-t0ken".into()),
-        ..test_settings_pending_setup()
-    };
+    let settings =
+        rusteck_server::Settings { setup_token: Some("s3t-up-t0ken".into()), ..test_settings_pending_setup() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let (_, status) = call(&app, Method::GET, "/api/setup", None, None).await;
     assert_eq!(status["data"]["token_required"], true);
