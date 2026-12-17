@@ -26,14 +26,24 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 pub struct Claims {
     pub sub: i64,
     pub username: String,
+    /// The user's `token_version` at issue time; bumping it ends every older session.
+    pub ver: i32,
+    /// Token id, listed in `sys_jwt_blacklist` on logout.
+    pub jti: String,
     pub iat: i64,
     pub exp: i64,
+}
+
+pub struct Issued {
+    pub token: String,
+    /// Unix timestamp (seconds).
+    pub expires_at: i64,
 }
 
 pub struct Jwt {
     encoding: EncodingKey,
     decoding: DecodingKey,
-    expire_hours: i64,
+    expire_hours: std::sync::atomic::AtomicI64,
 }
 
 impl Jwt {
@@ -41,16 +51,36 @@ impl Jwt {
         Self {
             encoding: EncodingKey::from_secret(secret.as_bytes()),
             decoding: DecodingKey::from_secret(secret.as_bytes()),
-            expire_hours,
+            expire_hours: expire_hours.into(),
         }
     }
 
-    /// Returns the token and its expiry as a unix timestamp.
-    pub fn issue(&self, user_id: i64, username: &str) -> anyhow::Result<(String, i64)> {
+    pub fn issue(&self, user_id: i64, username: &str, version: i32) -> anyhow::Result<Issued> {
+        self.issue_for(user_id, username, version, self.expire_hours() * 3600)
+    }
+
+    /// A token for so many seconds, e.g. for a background task acting as its user.
+    pub fn issue_for(&self, user_id: i64, username: &str, version: i32, seconds: i64) -> anyhow::Result<Issued> {
         let now = Utc::now().timestamp();
-        let exp = now + self.expire_hours * 3600;
-        let claims = Claims { sub: user_id, username: username.to_string(), iat: now, exp };
-        Ok((encode(&Header::default(), &claims, &self.encoding)?, exp))
+        let exp = now + seconds;
+        let claims = Claims {
+            sub: user_id,
+            username: username.to_string(),
+            ver: version,
+            jti: uuid::Uuid::new_v4().simple().to_string(),
+            iat: now,
+            exp,
+        };
+        Ok(Issued { token: encode(&Header::default(), &claims, &self.encoding)?, expires_at: exp })
+    }
+
+    pub fn expire_hours(&self) -> i64 {
+        self.expire_hours.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Applies to tokens issued from now on.
+    pub fn set_expire_hours(&self, hours: i64) {
+        self.expire_hours.store(hours, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn verify(&self, token: &str) -> Option<Claims> {
@@ -72,9 +102,10 @@ mod tests {
     #[test]
     fn jwt_roundtrip() {
         let jwt = Jwt::new("secret", 1);
-        let (token, _) = jwt.issue(7, "alice").unwrap();
+        let token = jwt.issue(7, "alice", 3).unwrap().token;
         let claims = jwt.verify(&token).unwrap();
-        assert_eq!((claims.sub, claims.username.as_str()), (7, "alice"));
+        assert_eq!((claims.sub, claims.username.as_str(), claims.ver), (7, "alice", 3));
+        assert_eq!(claims.jti.len(), 32);
         assert!(Jwt::new("other", 1).verify(&token).is_none());
     }
 }
