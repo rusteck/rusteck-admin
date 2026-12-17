@@ -22,32 +22,31 @@ Rust 生态里长期缺少一套「权限、菜单、代码生成、插件、租
 
 | 文档 | 链接 |
 |------|------|
+| **使用步骤（分步）** | [docs/getting-started.zh-CN.md](docs/getting-started.zh-CN.md) |
+| **项目目录说明** | [docs/directory.zh-CN.md](docs/directory.zh-CN.md) |
 | 5 分钟加业务插件 | [docs/plugin-5min.zh-CN.md](docs/plugin-5min.zh-CN.md) |
 | 完整业务模块教程 | [docs/business-module.zh-CN.md](docs/business-module.zh-CN.md) |
 | 参与贡献 | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) |
 | 更新日志 | [CHANGELOG.md](CHANGELOG.md) |
 | 安全说明 | [SECURITY.md](SECURITY.md) |
-| 发布清单 | [docs/release.zh-CN.md](docs/release.zh-CN.md) |
 
 ## 一分钟试用
 
+> 更细的分步说明（Docker / 本地开发 / 生产）见 **[使用步骤](docs/getting-started.zh-CN.md)**。
+
 ```bash
+git clone https://github.com/rusteck/rusteck-admin.git
+cd rusteck-admin
 docker compose --profile demo up --build
 ```
 
-浏览器打开 [http://localhost:8080](http://localhost:8080)，按初始化向导操作（令牌在 `docker compose logs admin` 中，含 `/setup?token=`）。
-
-```bash
-# 或直接跑镜像
-docker build -t rusteck-admin .
-docker run --rm -p 8080:8080 -e JWT_SECRET=change-me -v rusteck-data:/data rusteck-admin
-```
+1. 打开 [http://localhost:8080](http://localhost:8080)  
+2. 终端执行 `docker compose logs admin | grep setup`，复制初始化令牌  
+3. 完成向导后登录  
 
 | 探针 | 地址 |
 |------|------|
-| 存活 | `GET /api/healthz` |
-| 就绪 | `GET /api/readyz` |
-| 指标 | `GET /api/metrics` |
+| 存活 / 就绪 / 指标 | `/api/healthz` · `/api/readyz` · `/api/metrics` |
 | 接口文档 | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > 对外演示请更换真实 `JWT_SECRET`；生产建议使用 PostgreSQL / MySQL。
@@ -88,48 +87,41 @@ docker run --rm -p 8080:8080 -e JWT_SECRET=change-me -v rusteck-data:/data ruste
 
 ## 3. 使用说明
 
+完整分步：**[docs/getting-started.zh-CN.md](docs/getting-started.zh-CN.md)**（Docker 试用 / 本地开发 / 生产部署）。
+
 ### 3.1 环境要求
 
-- Rust（stable）
-- Node.js 24 + pnpm
-- Docker（本地开发用 PostgreSQL；可选 Redis）
+- Rust（stable）、Node.js 24 + pnpm  
+- Docker（本地 PostgreSQL；可选 Redis）
 
-### 3.2 本地开发
+### 3.2 本地开发（五步）
 
 ```bash
-# 启动 PostgreSQL（可选：再加 --profile redis）
+# ① 数据库
 docker compose up -d
 
-# 后端
+# ② 后端
 cd server && cp .env.example .env && cargo run
 
-# 前端（另开终端）
+# ③ 前端（另开终端）
 cd web && pnpm install && pnpm dev
 ```
 
-打开 [http://localhost:5173](http://localhost:5173)。
+4. 打开 [http://localhost:5173](http://localhost:5173)  
+5. 用下表账号登录；若弹出初始化向导，用后端终端里的令牌完成设置  
 
 | 账号 | 密码 | 说明 |
 |------|------|------|
 | `admin` | `123456` | 全部权限 |
 | `demo` | `123456` | 仅仪表盘与个人中心 |
 
-首次启动会建表并创建上述账号，并进入**初始化向导**（需服务端日志中的 `SETUP_TOKEN`）。请尽快修改默认密码。
-
 ### 3.3 生产部署
 
 ```bash
 cd web && pnpm build
 cd ../server && cargo build --release
+STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
-
-运行 `server/target/release/rusteck-server`，并设置：
-
-- `STATIC_DIR=../web/dist`
-- `JWT_SECRET`（必填）
-- `DATABASE_URL`（推荐 Postgres / MySQL）
-
-一个端口同时提供界面、API 与 Swagger。
 
 ### 3.4 常用配置
 
@@ -159,29 +151,27 @@ cd ../server && cargo build --release
 
 ## 5. 项目结构
 
+> **根目录那些单独的 `README` / `LICENSE` / `Dockerfile` 是正常的**（开源仓库惯例），不是结构散乱。  
+> 业务代码只在 `server/` 和 `web/`。逐项说明见 **[docs/directory.zh-CN.md](docs/directory.zh-CN.md)**。
+
 ```text
-rusteck/
-├── server/                 # Rust API
-│   ├── src/
-│   │   ├── api/            # 路由装配与兼容 shim
-│   │   ├── modules/        # 核心竖切（users / roles / forms / …）
-│   │   ├── plugins/        # 业务插件（notice 示例 + 生成结果）
-│   │   ├── scope/          # 租户与数据权限
-│   │   ├── queue.rs        # 后台任务
-│   │   ├── jobs/           # 定时任务
-│   │   ├── codegen/        # 代码生成器
-│   │   └── …
-│   └── tests/
-├── web/                    # React 管理端
-│   └── src/
-│       ├── pages/          # 菜单对应的页面组件
-│       ├── plugins/        # 插件 UI 插槽
-│       ├── components/
-│       └── …
-├── docs/                   # 教程与截图
-├── scripts/bench.sh        # 延迟冒烟
-└── docker-compose.yml      # Postgres / Redis / demo
+rusteck-admin/
+├── README*.md / LICENSE / CHANGELOG / CONTRIBUTING* / SECURITY   ← 给人看的入口
+├── Dockerfile / docker-compose.yml / .github/                    ← 部署与 CI
+├── docs/          教程、截图、目录说明
+├── scripts/       辅助脚本
+├── server/        后端 Rust（主要改这里）
+│   └── src/{api,modules,plugins,entity,scope,codegen,…}
+└── web/           前端 React（主要改这里）
+    └── src/{pages,plugins,components,lib,…}
 ```
+
+| 你要改什么 | 去哪里 |
+|------------|--------|
+| 用户 / 角色等核心后台 | `server/src/modules/` |
+| 可插拔业务模块 | `server/src/plugins/` + `web/src/pages/plugins/` |
+| 菜单对应的页面 | `web/src/pages/…`（与菜单 `component` 同名） |
+| 租户 / 数据权限规则 | `server/src/scope/` |
 
 ### 权限请求链路
 
@@ -189,7 +179,7 @@ rusteck/
 请求 → require_auth → 操作日志(写) → require_permission → handler
 ```
 
-路由分三层：**公开**（登录等）→ **会话**（登录即可）→ **受保护**（需授予 API）。只有受保护路由进入可分配 API 列表。
+路由分三层：**公开** → **会话**（登录即可）→ **受保护**（需授予 API）。
 
 ## 6. 主要功能
 
