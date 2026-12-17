@@ -24,5 +24,6 @@ We aim to acknowledge within a few days and coordinate a fix before disclosure.
 - Finish the first-run wizard before exposing the port: login and API auth stay closed while setup is pending
 - Use PostgreSQL (or MySQL) in production, not the demo SQLite volume alone if you need durability/HA
 - Leave `CODEGEN_ROOT` unset outside developer machines
-- Put the app behind TLS; restrict who can reach `/swagger-ui` and `/api/metrics` if needed
+- Put the app behind TLS; keep `/swagger-ui` off public edges if unused
+- `/api/metrics` requires a bearer token with API permission (same roles as server monitor); scrape with an API token or stay on a private network
 - Rotate SMTP and object-storage credentials; enable captcha / lockout defaults

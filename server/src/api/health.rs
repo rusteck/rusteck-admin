@@ -1,4 +1,4 @@
-//! Liveness, readiness and minimal Prometheus metrics (no sign-in).
+//! Liveness, readiness (public) and Prometheus metrics (permission-checked).
 
 use std::sync::LazyLock;
 
@@ -20,9 +20,15 @@ pub fn touch_start_time() {
     LazyLock::force(&START_UNIX);
 }
 
+/// Probes for load balancers / orchestrators — no secrets, no queue internals.
 pub fn public_routes() -> OpenApiRouter<AppState> {
     touch_start_time();
-    OpenApiRouter::new().routes(routes!(healthz)).routes(routes!(readyz)).routes(routes!(metrics))
+    OpenApiRouter::new().routes(routes!(healthz)).routes(routes!(readyz))
+}
+
+/// Prometheus scrape endpoint — same RBAC gate as other system APIs.
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(metrics))
 }
 
 #[derive(Serialize)]
@@ -47,7 +53,8 @@ async fn readyz(State(state): State<AppState>) -> Response {
     }
 }
 
-#[utoipa::path(get, path = "/metrics", tag = "system")]
+#[utoipa::path(get, path = "/metrics", tag = "system", security(("bearer" = [])),
+    summary = "Prometheus metrics (auth required)")]
 async fn metrics(State(state): State<AppState>) -> impl IntoResponse {
     let db_ok = db_ping(&state).await as u64;
     let pending = count_status(&state, queue::PENDING).await;

@@ -11,6 +11,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - Login, password reset, and authenticated API calls are refused while first-run setup is still pending (default `admin`/`demo` passwords cannot bypass the setup token)
 - Completing setup deletes all API tokens and bumps every user's `token_version`
 - Startup refuses known insecure `JWT_SECRET` placeholders (`change-me`, demo Compose secret, …) and secrets shorter than 16 characters; demo Compose leaves the secret unset so a random one is generated
+- `GET /api/metrics` is permission-checked (no longer public); roles that can open server monitor inherit it via `grant:metrics`
 
 ## [0.1.0] — 2026-12-17
 
