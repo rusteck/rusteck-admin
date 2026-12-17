@@ -257,6 +257,11 @@ web/
 
 ## Development
 
+Front-end TypeScript types follow the `web/src/lib/types.ts` and per-page interfaces pattern;
+they are not generated from OpenAPI. When you change an API, check
+`/api-docs/openapi.json` (or Swagger UI) and update the matching types by hand.
+`web/src/lib/types.generated.ts` documents this convention.
+
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
@@ -287,6 +292,10 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] Multi-tenancy, form designer, AI assist (Claude / OpenAI-compatible), MCP server, plugin
       packages, token scopes and rate limits, several databases and choosing one in the browser
 - [x] Task queue with retries, background exports, live notifications
+- [x] Vertical modules (`modules/` + `scope::query`), codegen emits service/api/dto
+- [x] Departments / positions, data scopes `dept` / `dept_and_below`
+- [x] Field-level 422 validation, `/api/healthz` `/api/readyz` `/api/metrics`, request IDs
+- [x] Queue priority, tenant export and destroy
 
 Contributions are welcome. Please run the checks above before opening a pull request.
 

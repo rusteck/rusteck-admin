@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod api_token;
+pub mod department;
 pub mod dict;
 pub mod dict_item;
 pub mod error_log;
@@ -20,6 +21,7 @@ pub mod menu;
 pub mod notification;
 pub mod operation_log;
 pub mod param;
+pub mod position;
 pub mod queue_job;
 pub mod role;
 pub mod role_api;

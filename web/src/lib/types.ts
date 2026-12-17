@@ -65,10 +65,12 @@ export interface User {
   enabled: boolean
   roles: RoleBrief[]
   tenant_id: number
+  dept_id: number | null
+  position_id: number | null
   created_at: string
 }
 
-export type DataScope = 'all' | 'roles' | 'self'
+export type DataScope = 'all' | 'roles' | 'self' | 'dept' | 'dept_and_below'
 
 export interface Role {
   id: number

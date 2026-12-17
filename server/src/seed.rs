@@ -229,6 +229,35 @@ const FORM_PAGES: &[Page] = &[page(
     ],
 )];
 
+const ORG_STRUCTURE_PAGES: &[Page] = &[
+    page(
+        "/org",
+        "Departments",
+        "/system/departments",
+        Some("system/departments"),
+        "Network",
+        2,
+        &[
+            ("Create", "system:department:create"),
+            ("Edit", "system:department:edit"),
+            ("Delete", "system:department:delete"),
+        ],
+    ),
+    page(
+        "/org",
+        "Positions",
+        "/system/positions",
+        Some("system/positions"),
+        "Briefcase",
+        3,
+        &[
+            ("Create", "system:position:create"),
+            ("Edit", "system:position:edit"),
+            ("Delete", "system:position:delete"),
+        ],
+    ),
+];
+
 const TENANT_PAGES: &[Page] = &[page(
     "/system",
     "Tenants",
@@ -236,7 +265,13 @@ const TENANT_PAGES: &[Page] = &[page(
     Some("system/tenants"),
     "Building2",
     20,
-    &[("Create", "system:tenant:create"), ("Edit", "system:tenant:edit"), ("Delete", "system:tenant:delete")],
+    &[
+        ("Create", "system:tenant:create"),
+        ("Edit", "system:tenant:edit"),
+        ("Delete", "system:tenant:delete"),
+        ("Export", "system:tenant:export"),
+        ("Destroy", "system:tenant:destroy"),
+    ],
 )];
 
 const CODEGEN_PAGES: &[Page] =
@@ -469,7 +504,13 @@ const MENU_GROUPS: &[(&str, &str, &str, i32, &[&str])] = &[
         10,
         &["/system/roles", "/system/menus", "/system/apis", "/system/api-tokens"],
     ),
-    ("/org", "Organization", "Building2", 11, &["/system/users", "/system/tenants"]),
+    (
+        "/org",
+        "Organization",
+        "Building2",
+        11,
+        &["/system/users", "/system/tenants", "/system/departments", "/system/positions"],
+    ),
     (
         "/ops",
         "Operations",
@@ -488,6 +529,36 @@ const MENU_GROUPS: &[(&str, &str, &str, i32, &[&str])] = &[
 
 /// Splits the long System menu into groups (what remains is renamed System Settings). Only pages
 /// still under System move; roles that had any of a group's pages get the group.
+/// Organisation pages under the Organization group; granted to the admin role.
+async fn org_structure(txn: &DatabaseTransaction) -> anyhow::Result<()> {
+    ensure_pages(txn, ORG_STRUCTURE_PAGES).await?;
+    grant_menus_to_admin(txn, ORG_STRUCTURE_PAGES).await
+}
+
+/// Grants every menu (page + buttons) for these paths to the admin role if not already held.
+async fn grant_menus_to_admin(txn: &DatabaseTransaction, pages: &[Page]) -> anyhow::Result<()> {
+    let Some(admin) = role::Entity::find().filter(role::Column::Code.eq(ADMIN_ROLE)).one(txn).await? else {
+        return Ok(());
+    };
+    let paths: Vec<&str> = pages.iter().map(|p| p.path).collect();
+    let mut menu_ids: HashSet<i64> = HashSet::new();
+    for page in menu::Entity::find().filter(menu::Column::Path.is_in(paths.clone())).all(txn).await? {
+        menu_ids.insert(page.id);
+        let buttons = menu::Entity::find().filter(menu::Column::ParentId.eq(page.id)).all(txn).await?;
+        menu_ids.extend(buttons.iter().map(|b| b.id));
+    }
+    let has: HashSet<i64> =
+        role_menu::Entity::find().filter(role_menu::Column::RoleId.eq(admin.id)).all(txn).await?.into_iter().map(|r| r.menu_id).collect();
+    let grants: Vec<role_menu::ActiveModel> = menu_ids
+        .difference(&has)
+        .map(|&menu_id| role_menu::ActiveModel { role_id: Set(admin.id), menu_id: Set(menu_id) })
+        .collect();
+    if !grants.is_empty() {
+        role_menu::Entity::insert_many(grants).exec(txn).await?;
+    }
+    Ok(())
+}
+
 async fn menu_groups(txn: &DatabaseTransaction) -> anyhow::Result<()> {
     use sea_orm::sea_query::Expr;
     let Some(system) = menu::Entity::find().filter(menu::Column::Path.eq("/system")).one(txn).await? else {
@@ -600,6 +671,7 @@ const STEPS: &[&str] = &[
     "tenants",
     "menu_groups",
     "queue",
+    "org_structure",
 ];
 
 async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Result<()> {
@@ -620,6 +692,7 @@ async fn apply(txn: &DatabaseTransaction, step: &str, fresh: bool) -> anyhow::Re
         "forms" => ensure_pages(txn, FORM_PAGES).await,
         "tenants" => ensure_pages(txn, TENANT_PAGES).await,
         "menu_groups" => menu_groups(txn).await,
+        "org_structure" => org_structure(txn).await,
         "queue" => {
             ensure_pages(txn, QUEUE_PAGES).await?;
             // Adds the clean-up jobs for tasks, exports and notifications.
@@ -670,6 +743,13 @@ type Inherit = ((&'static str, &'static str), (&'static str, &'static str));
 /// `sys_seed_history` like [`STEPS`]. A route added to an existing feature goes here, so roles that
 /// could use the feature keep being able to; later revocations stick because a step never reruns.
 const GRANT_STEPS: &[(&str, &[Inherit])] = &[
+    (
+        "grant:org_picklists",
+        &[
+            (("GET", "/api/departments"), ("GET", "/api/users")),
+            (("GET", "/api/positions"), ("GET", "/api/users")),
+        ],
+    ),
     (
         "grant:file_categories",
         &[

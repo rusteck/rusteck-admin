@@ -14,8 +14,8 @@ use super::dto::{
 use crate::{
     api::{PageData, PageQuery, auth::RoleBrief},
     auth::hash_password,
-    entity::{role, user, user_role},
-    error::AppError,
+    entity::{department, position, role, user, user_role},
+    error::{AppError, FieldError},
     excel::{self, Xlsx},
     middleware::CurrentUser,
     scope::{self, query},
@@ -111,9 +111,32 @@ async fn with_roles(state: &AppState, users: Vec<user::Model>) -> Result<Vec<Use
             avatar: u.avatar,
             enabled: u.enabled,
             tenant_id: u.tenant_id,
+            dept_id: u.dept_id,
+            position_id: u.position_id,
             created_at: u.created_at,
         })
         .collect())
+}
+
+async fn ensure_org_refs<C: ConnectionTrait>(
+    db: &C,
+    tenant: i64,
+    dept_id: Option<i64>,
+    position_id: Option<i64>,
+) -> Result<(), AppError> {
+    if let Some(id) = dept_id {
+        let d = department::Entity::find_by_id(id).one(db).await?.ok_or_else(|| AppError::bad_request("unknown department"))?;
+        if d.tenant_id != tenant {
+            return Err(AppError::bad_request("department belongs to another tenant"));
+        }
+    }
+    if let Some(id) = position_id {
+        let p = position::Entity::find_by_id(id).one(db).await?.ok_or_else(|| AppError::bad_request("unknown position"))?;
+        if p.tenant_id != tenant {
+            return Err(AppError::bad_request("position belongs to another tenant"));
+        }
+    }
+    Ok(())
 }
 
 /// Replaces a user's roles; they must belong to the user's tenant.
@@ -139,11 +162,18 @@ async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, tenant: i64, role_i
 
 pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq) -> Result<i64, AppError> {
     let username = req.username.trim().to_string();
+    let mut fields = Vec::new();
     if username.is_empty() {
-        return Err(AppError::bad_request("username is required"));
+        fields.push(FieldError { field: "username".into(), message: "username is required".into() });
     }
     if req.password.len() < 6 {
-        return Err(AppError::bad_request("password must be at least 6 characters"));
+        fields.push(FieldError {
+            field: "password".into(),
+            message: "password must be at least 6 characters".into(),
+        });
+    }
+    if !fields.is_empty() {
+        return Err(AppError::validation(fields));
     }
     if user::Entity::find().filter(user::Column::Username.eq(&username)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("username {username} already exists")));
@@ -155,6 +185,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
     role_ids.dedup();
     let now = Utc::now();
     let txn = state.db.begin().await?;
+    ensure_org_refs(&txn, tenant, req.dept_id, req.position_id).await?;
     let created = user::ActiveModel {
         tenant_id: Set(tenant),
         nickname: Set(if req.nickname.trim().is_empty() { username.clone() } else { req.nickname.trim().into() }),
@@ -164,6 +195,8 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
         phone: Set(non_empty(req.phone)),
         avatar: Set(None),
         enabled: Set(req.enabled.unwrap_or(true)),
+        dept_id: Set(req.dept_id),
+        position_id: Set(req.position_id),
         created_at: Set(now.into()),
         updated_at: Set(now.into()),
         ..Default::default()
@@ -190,11 +223,14 @@ pub async fn update(
     role_ids.dedup();
     let tenant = u.tenant_id;
     let txn = state.db.begin().await?;
+    ensure_org_refs(&txn, tenant, req.dept_id, req.position_id).await?;
     let mut am = u.into_active_model();
     am.nickname = Set(req.nickname.trim().to_string());
     am.email = Set(non_empty(req.email));
     am.phone = Set(non_empty(req.phone));
     am.enabled = Set(req.enabled);
+    am.dept_id = Set(req.dept_id);
+    am.position_id = Set(req.position_id);
     am.updated_at = Set(Utc::now().into());
     am.update(&txn).await?;
     set_roles(&txn, id, tenant, &role_ids).await?;

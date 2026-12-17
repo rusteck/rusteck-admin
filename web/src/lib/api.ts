@@ -1,10 +1,14 @@
 import { useAuth } from '@/stores/auth'
 
+export type FieldError = { field: string; message: string }
+
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly fields?: FieldError[]
+  constructor(status: number, message: string, fields?: FieldError[]) {
     super(message)
     this.status = status
+    this.fields = fields
   }
 }
 
@@ -26,7 +30,8 @@ async function download(path: string, query?: Query) {
   if (!res.ok) {
     const json = await res.json().catch(() => null)
     if (res.status === 401) useAuth.getState().logout()
-    throw new ApiError(res.status, json?.msg ?? res.statusText)
+    const fields = parseFields(json?.data)
+    throw new ApiError(res.status, json?.msg ?? res.statusText, fields)
   }
   const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'download'
   const url = URL.createObjectURL(await res.blob())
@@ -35,6 +40,16 @@ async function download(path: string, query?: Query) {
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function parseFields(data: unknown): FieldError[] | undefined {
+  if (!data || typeof data !== 'object' || !('fields' in data)) return undefined
+  const fields = (data as { fields?: unknown }).fields
+  if (!Array.isArray(fields)) return undefined
+  return fields.filter(
+    (f): f is FieldError =>
+      !!f && typeof f === 'object' && typeof (f as FieldError).field === 'string' && typeof (f as FieldError).message === 'string',
+  )
 }
 
 async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
@@ -54,7 +69,8 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   const json = await res.json().catch(() => null)
   if (!res.ok || json?.code !== 0) {
     if (res.status === 401) useAuth.getState().logout()
-    throw new ApiError(res.status, json?.msg ?? res.statusText)
+    const fields = parseFields(json?.data)
+    throw new ApiError(res.status, json?.msg ?? res.statusText, fields)
   }
   return json.data as T
 }

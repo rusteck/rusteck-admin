@@ -20,6 +20,9 @@ pub struct Model {
     /// Times it was started. Only grows, so it also tells one run from a later one.
     pub attempts: i32,
     pub max_attempts: i32,
+    /// Higher runs first when several jobs are due.
+    #[sea_orm(default_value = 0)]
+    pub priority: i32,
     /// Not before this time (a delay, or the wait before a retry).
     #[sea_orm(indexed)]
     pub run_at: DateTimeWithTimeZone,

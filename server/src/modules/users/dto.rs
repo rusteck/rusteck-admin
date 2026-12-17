@@ -15,6 +15,8 @@ pub struct UserVo {
     pub enabled: bool,
     pub roles: Vec<RoleBrief>,
     pub tenant_id: i64,
+    pub dept_id: Option<i64>,
+    pub position_id: Option<i64>,
     pub created_at: DateTime<FixedOffset>,
 }
 
@@ -42,6 +44,8 @@ pub struct CreateUserReq {
     /// The platform may create a user in a tenant; a tenant's users always create in their own.
     #[serde(default)]
     pub tenant_id: Option<i64>,
+    pub dept_id: Option<i64>,
+    pub position_id: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -51,6 +55,8 @@ pub struct UpdateUserReq {
     pub phone: Option<String>,
     pub enabled: bool,
     pub role_ids: Vec<i64>,
+    pub dept_id: Option<i64>,
+    pub position_id: Option<i64>,
 }
 
 #[derive(Deserialize, ToSchema)]

@@ -204,6 +204,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         jobs::spawn(state.clone());
     }
     let local_uploads = state.storage.local_dir().map(ServeDir::new);
+    api::health::touch_start_time();
     let (api_router, openapi) = api::router(&state);
     let routes = state.protected_routes.get().map(Vec::as_slice).unwrap_or_default();
     let added = api::apis::sync_routes(&state.db, routes).await?;
@@ -225,6 +226,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
     };
     // Outermost: a panic anywhere becomes a 500, and every 500 is recorded.
     let api_router = api_router
+        .layer(axum::middleware::from_fn(middleware::request_id::assign))
         .layer(tower_http::catch_panic::CatchPanicLayer::custom(middleware::errlog::panic_response))
         .layer(axum::middleware::from_fn_with_state(state.clone(), middleware::errlog::record));
     let app_state = state.clone();

@@ -69,9 +69,22 @@ async fn codegen_previews_writes_and_removes_plugins() {
     let (status, files) =
         call(&app, Method::POST, "/api/codegen/preview", Some(&admin), Some(spec("book", "title"))).await;
     assert_eq!(status, StatusCode::OK, "{files}");
-    let module = files["data"][0]["content"].as_str().unwrap();
-    assert!(module.contains("Column::Title.like(&kw)") && module.contains("\"图书\""), "{module}");
-    let entity = files["data"][1]["content"].as_str().unwrap();
+    let by_suffix = |files: &Value, end: &str| {
+        files["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"].as_str().unwrap().ends_with(end))
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let module = by_suffix(&files, "mod.rs");
+    let service = by_suffix(&files, "service.rs");
+    assert!(service.contains("Column::Title.like(&kw)"), "{service}");
+    assert!(module.contains("\"图书\""), "{module}");
+    let entity = by_suffix(&files, "entity.rs");
     assert!(entity.contains("pub price: Option<f64>") && !entity.contains(" Eq,"), "{entity}");
 
     // Filters, export and relations.
@@ -95,7 +108,8 @@ async fn codegen_previews_writes_and_removes_plugins() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "long text cannot be a filter");
     let (status, files) = call(&app, Method::POST, "/api/codegen/preview", Some(&admin), Some(rich("book"))).await;
     assert_eq!(status, StatusCode::OK, "{files}");
-    let module = files["data"][0]["content"].as_str().unwrap();
+    let service = by_suffix(&files, "service.rs");
+    let dto = by_suffix(&files, "dto.rs");
     for want in [
         "pub price_from: Option<f64>",
         "Column::Price.lte(v)",
@@ -106,9 +120,10 @@ async fn codegen_previews_writes_and_removes_plugins() {
         "async fn options(",
         "label: r.title",
     ] {
-        assert!(module.contains(want), "{want} missing in\n{module}");
+        let hay = if want.starts_with("pub ") { &dto } else { &service };
+        assert!(hay.contains(want), "{want} missing in\n{hay}");
     }
-    let page = files["data"][2]["content"].as_str().unwrap();
+    let page = by_suffix(&files, "index.tsx");
     for want in ["<MoreFilters", "<RelationSelect", "filterParams(filters, [\"released_at\"])", "plugin:book:export"] {
         assert!(page.contains(want), "{want} missing in\n{page}");
     }
@@ -155,7 +170,7 @@ async fn codegen_templates_can_be_overridden_per_checkout() {
     let (_, list) = call(&app, Method::GET, "/api/codegen/templates", Some(&admin), None).await;
     let entity = list["data"].as_array().unwrap().iter().find(|t| t["name"] == "entity.rs.tpl").unwrap().clone();
     assert_eq!(entity["custom"], Value::Null);
-    assert_eq!(list["data"].as_array().unwrap().len(), 3);
+    assert_eq!(list["data"].as_array().unwrap().len(), 6);
 
     // A house header, and the derive line without the `__EQ__` slot.
     let custom = format!("// Generated in house style.\n{}", entity["builtin"].as_str().unwrap().replace("__EQ__", ""));
@@ -208,7 +223,7 @@ async fn codegen_templates_can_be_overridden_per_checkout() {
     let (_, extras) = call(&app, Method::DELETE, "/api/codegen/extra-templates/api-client", Some(&admin), None).await;
     assert_eq!(extras["data"]["list"], json!([]));
     let (_, files) = call(&app, Method::POST, "/api/codegen/preview", Some(&admin), Some(spec)).await;
-    assert_eq!(files["data"].as_array().unwrap().len(), 3);
+    assert_eq!(files["data"].as_array().unwrap().len(), 6);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -315,7 +330,11 @@ async fn plugins_and_generated_code_can_use_another_database() {
     assert_eq!(status, StatusCode::OK, "{files}");
     let module =
         files["data"].as_array().unwrap().iter().find(|f| f["path"].as_str().unwrap().ends_with("mod.rs")).unwrap();
+    let service =
+        files["data"].as_array().unwrap().iter().find(|f| f["path"].as_str().unwrap().ends_with("service.rs")).unwrap();
     let module = module["content"].as_str().unwrap();
-    assert!(module.contains("state.db_for(\"reports\")") && module.contains("Some(\"reports\")"), "{module}");
-    assert!(!module.contains("&state.db)"), "{module}");
+    let service = service["content"].as_str().unwrap();
+    assert!(module.contains("Some(\"reports\")"), "{module}");
+    assert!(service.contains("state.db_for(\"reports\")"), "{service}");
+    assert!(!service.contains("&state.db)"), "{service}");
 }

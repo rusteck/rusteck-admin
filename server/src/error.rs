@@ -25,10 +25,32 @@ pub fn ok_empty() -> ApiResult<()> {
     Ok(Json(ApiResponse { code: 0, msg: "ok".into(), data: None }))
 }
 
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FieldError {
+    pub field: String,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ValidationData<'a> {
+    fields: &'a [FieldError],
+}
+
+/// JSON error body; `data` is omitted unless present (validation field list).
+#[derive(Debug, Serialize)]
+struct ErrorBody {
+    code: u16,
+    msg: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<serde_json::Value>,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
     #[error("{0}")]
     BadRequest(String),
+    #[error("{message}")]
+    Validation { message: String, fields: Vec<FieldError> },
     #[error("not logged in or session expired")]
     Unauthorized,
     #[error("{0}")]
@@ -58,6 +80,12 @@ impl AppError {
     pub fn bad_request(msg: impl Into<String>) -> Self {
         Self::BadRequest(msg.into())
     }
+    pub fn validation(fields: Vec<FieldError>) -> Self {
+        Self::Validation { message: "validation failed".into(), fields }
+    }
+    pub fn validation_msg(msg: impl Into<String>, fields: Vec<FieldError>) -> Self {
+        Self::Validation { message: msg.into(), fields }
+    }
     pub fn not_found(what: &str) -> Self {
         Self::NotFound(format!("{what} not found"))
     }
@@ -74,6 +102,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Validation { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
@@ -84,13 +113,18 @@ impl IntoResponse for AppError {
             Self::Db(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         let detail = status.is_server_error().then(|| format!("{self:?}"));
-        let msg = if status.is_server_error() && !matches!(self, Self::BadGateway(_)) {
-            tracing::error!(error = ?self, "request failed");
-            "internal server error".to_string()
-        } else {
-            self.to_string()
+        let (msg, data) = match self {
+            Self::Validation { message, fields } => {
+                let data = serde_json::to_value(ValidationData { fields: &fields }).ok();
+                (message, data)
+            }
+            e if status.is_server_error() && !matches!(e, Self::BadGateway(_)) => {
+                tracing::error!(error = ?e, "request failed");
+                ("internal server error".to_string(), None)
+            }
+            e => (e.to_string(), None),
         };
-        let body: ApiResponse<()> = ApiResponse { code: status.as_u16(), msg, data: None };
+        let body = ErrorBody { code: status.as_u16(), msg, data };
         let mut res = (status, Json(body)).into_response();
         // For the error log (see `middleware::errlog`); the caller only sees the generic message.
         if let Some(detail) = detail {
