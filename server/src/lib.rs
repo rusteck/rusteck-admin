@@ -71,6 +71,8 @@ pub struct Settings {
     pub databases: std::collections::BTreeMap<String, DatabaseConnection>,
     /// The AI model behind "generate with AI"; `None` hides those buttons.
     pub ai: Option<Arc<ai::Ai>>,
+    /// Tests only: mark first-run setup done after seed so login works without the wizard.
+    pub complete_setup: bool,
 }
 
 impl std::fmt::Debug for dyn plugins::Plugin {
@@ -94,6 +96,7 @@ impl Default for Settings {
             setup_token: None,
             redis_url: None,
             databases: Default::default(),
+            complete_setup: false,
         }
     }
 }
@@ -119,9 +122,18 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         redis_url,
         databases,
         ai,
+        complete_setup,
     } = settings;
     migration::Migrator::up(&db, None).await?;
     seed::run(&db).await?;
+    if complete_setup {
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+        entity::param::Entity::update_many()
+            .col_expr(entity::param::Column::Value, Expr::value("true"))
+            .filter(entity::param::Column::Key.eq(api::setup::INITIALIZED))
+            .exec(&db)
+            .await?;
+    }
     for plugin in &plugins {
         // Its tables go to its own database; its menus always to the main one.
         let target = match plugin.database() {
@@ -165,6 +177,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         None => kv::Kv::memory(),
     });
     let cache = Arc::new(Caches::new(kv.clone()));
+    let setup_pending = api::setup::pending(&db).await?;
     let state = AppState {
         db,
         databases: Arc::new(databases),
@@ -180,6 +193,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         plugins: Arc::new(plugins),
         codegen_root: codegen_root.map(Arc::new),
         setup_token: setup_token.map(Arc::from),
+        setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(setup_pending)),
         mailer,
         demo,
         ai,

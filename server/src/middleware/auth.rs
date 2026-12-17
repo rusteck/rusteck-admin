@@ -49,6 +49,12 @@ impl<S: Send + Sync> FromRequestParts<S> for CurrentUser {
 
 /// Rejects requests without a valid, unrevoked bearer token for an enabled user.
 pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Result<Response, AppError> {
+    // Tokens issued before setup (or forged with a weak secret) must not work while the wizard is open.
+    if state.setup_required().await? {
+        return Err(AppError::Forbidden(
+            "finish the first-run setup before using the API (see /setup and the server log for the token)".into(),
+        ));
+    }
     let token = req
         .headers()
         .get(AUTHORIZATION)

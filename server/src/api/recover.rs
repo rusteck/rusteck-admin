@@ -52,6 +52,9 @@ fn mail_off() -> AppError {
 /// belongs to an account.
 #[utoipa::path(post, path = "/auth/forgot", tag = "auth", request_body = ForgotReq)]
 async fn forgot(State(state): State<AppState>, Json(req): Json<ForgotReq>) -> ApiResult<()> {
+    if state.setup_required().await? {
+        return Err(AppError::Forbidden("finish the first-run setup before resetting passwords".into()));
+    }
     if state.mailer.is_none() {
         return Err(mail_off());
     }
@@ -89,6 +92,9 @@ async fn forgot(State(state): State<AppState>, Json(req): Json<ForgotReq>) -> Ap
 /// Set a new password with a mailed code; ends every session of the account.
 #[utoipa::path(post, path = "/auth/reset", tag = "auth", request_body = ResetReq)]
 async fn reset(State(state): State<AppState>, Json(req): Json<ResetReq>) -> ApiResult<()> {
+    if state.setup_required().await? {
+        return Err(AppError::Forbidden("finish the first-run setup before resetting passwords".into()));
+    }
     if state.mailer.is_none() {
         return Err(mail_off());
     }

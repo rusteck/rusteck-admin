@@ -53,10 +53,21 @@ async fn dictionaries_and_public_params() {
 
 #[tokio::test]
 async fn setup_wizard_runs_once_and_replaces_defaults() {
-    let app = app().await;
-    let old = login(&app, "admin").await;
+    let app = rusteck_server::build_app_with(
+        test_db().await,
+        Jwt::new("test-secret", 1),
+        test_settings_pending_setup(),
+    )
+    .await
+    .unwrap();
     let (_, status) = call(&app, Method::GET, "/api/setup", None, None).await;
     assert_eq!(status["data"]["required"], true);
+    // Default accounts must not work before the wizard finishes (setup token would be pointless).
+    for (user, pass) in [("admin", "123456"), ("demo", "123456")] {
+        let (status, body) =
+            call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": user, "password": pass}))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{user} {body}");
+    }
 
     let req = |password: &str| json!({"site_name": "Acme Admin", "username": "root", "nickname": "Root", "password": password, "keep_demo": false});
     let (status, _) = call(&app, Method::POST, "/api/setup", None, Some(req("123456"))).await;
@@ -70,9 +81,6 @@ async fn setup_wizard_runs_once_and_replaces_defaults() {
     assert_eq!(status["data"]["required"], false);
     let (_, site) = call(&app, Method::GET, "/api/site", None, None).await;
     assert_eq!(site["data"]["site.name"], "Acme Admin");
-    // The old session and the default credentials are gone; demo was dropped.
-    let (status, _) = call(&app, Method::GET, "/api/auth/me", Some(&old), None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
     for (user, pass) in [("admin", "123456"), ("demo", "123456")] {
         let (status, _) =
             call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": user, "password": pass}))).await;
@@ -91,7 +99,10 @@ async fn setup_wizard_runs_once_and_replaces_defaults() {
 
 #[tokio::test]
 async fn setup_token_is_required_when_configured() {
-    let settings = rusteck_server::Settings { setup_token: Some("s3t-up-t0ken".into()), ..test_settings() };
+    let settings = rusteck_server::Settings {
+        setup_token: Some("s3t-up-t0ken".into()),
+        ..test_settings_pending_setup()
+    };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let (_, status) = call(&app, Method::GET, "/api/setup", None, None).await;
     assert_eq!(status["data"]["token_required"], true);

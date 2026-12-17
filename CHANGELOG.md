@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+
+- Login, password reset, and authenticated API calls are refused while first-run setup is still pending (default `admin`/`demo` passwords cannot bypass the setup token)
+- Completing setup deletes all API tokens and bumps every user's `token_version`
+- Startup refuses known insecure `JWT_SECRET` placeholders (`change-me`, demo Compose secret, …) and secrets shorter than 16 characters; demo Compose leaves the secret unset so a random one is generated
+
 ## [0.1.0] — 2026-12-17
 
 First public scaffold release: an integrated Rust + React admin for teams that need a complete back-office base.
