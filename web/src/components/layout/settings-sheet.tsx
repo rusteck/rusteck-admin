@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useT } from '@/i18n'
 import { type Theme, useTheme } from '@/lib/theme'
-import { ACCENTS, type Accent, type SidebarVariant, useSettings } from '@/stores/settings'
+import { ACCENTS, type Accent, type SidebarVariant, type UiSize, useSettings } from '@/stores/settings'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -31,6 +31,11 @@ export function SettingsSheet() {
     ['sidebar', t.settings.sidebar],
     ['floating', t.settings.floating],
     ['inset', t.settings.inset],
+  ]
+  const sizes: [UiSize, string][] = [
+    ['compact', t.settings.compact],
+    ['default', t.settings.standard],
+    ['large', t.settings.large],
   ]
   const toggles = [
     ['showTabs', t.settings.showTabs],
@@ -81,6 +86,20 @@ export function SettingsSheet() {
                 </button>
               ))}
             </div>
+          </Section>
+          <Section title={t.settings.size}>
+            <ToggleGroup
+              variant="outline"
+              className="w-full"
+              value={[settings.uiSize]}
+              onValueChange={(v) => v[0] && settings.set({ uiSize: v[0] as UiSize })}
+            >
+              {sizes.map(([value, label]) => (
+                <ToggleGroupItem key={value} value={value} className="flex-1">
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           </Section>
           <Section title={t.settings.layout}>
             <ToggleGroup

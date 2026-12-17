@@ -10,6 +10,12 @@
       const t = localStorage.getItem('theme')
       if (t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches))
         document.documentElement.classList.add('dark')
+      // Interface size (see src/stores/settings.ts), so the page doesn't jump once the app loads.
+      try {
+        const size = JSON.parse(localStorage.getItem('rusteck-settings') || '{}').state?.uiSize
+        const px = { compact: 15, large: 17 }[size]
+        if (px) document.documentElement.style.fontSize = px + 'px'
+      } catch {}
     </script>
     <style>
       /* Paints before the stylesheet arrives, so a page never flashes white in dark mode.
