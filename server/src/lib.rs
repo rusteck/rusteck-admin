@@ -16,7 +16,9 @@ pub mod kv;
 pub mod mail;
 pub mod middleware;
 pub mod migration;
+pub mod notify;
 pub mod plugins;
+pub mod queue;
 pub mod security;
 pub mod seed;
 pub mod state;
@@ -49,6 +51,8 @@ pub struct Settings {
     pub storage: Storage,
     /// Run due jobs from `sys_jobs` in the background. Off in tests.
     pub scheduler: bool,
+    /// Background tasks this instance runs at a time; 0 leaves them to other instances.
+    pub queue_workers: usize,
     pub plugins: Vec<Arc<dyn plugins::Plugin>>,
     /// Repository root the code generator writes into; `None` keeps it read-only (preview only).
     pub codegen_root: Option<std::path::PathBuf>,
@@ -78,6 +82,7 @@ impl Default for Settings {
             security: Security::default(),
             storage: Storage::default(),
             scheduler: false,
+            queue_workers: 2,
             plugins: plugins::installed(),
             codegen_root: None,
             mailer: None,
@@ -102,6 +107,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         security,
         storage,
         scheduler,
+        queue_workers,
         plugins,
         codegen_root,
         setup_token,
@@ -137,9 +143,13 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         }
     }
     let mut registry = jobs::Registry::with_builtins();
+    let mut queue = queue::Queue::with_builtins();
     for plugin in &plugins {
         for handler in plugin.jobs() {
             registry.add(handler);
+        }
+        for task in plugin.tasks() {
+            queue.add(task);
         }
     }
 
@@ -162,6 +172,8 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         kv: kv.clone(),
         storage: Arc::new(storage),
         jobs: Arc::new(registry),
+        queue: Arc::new(queue),
+        hub: Arc::default(),
         plugins: Arc::new(plugins),
         codegen_root: codegen_root.map(Arc::new),
         setup_token: setup_token.map(Arc::from),
@@ -175,6 +187,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
     let listener = state.clone();
     kv.listen(move |event| match event {
         kv::Event::Invalidate => listener.cache.invalidate_local(),
+        kv::Event::Notify(user) => listener.hub.tell(user),
         kv::Event::Settings => {
             let state = listener.clone();
             tokio::spawn(async move {
@@ -219,7 +232,9 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi))
         .nest(storage::PUBLIC_PREFIX, uploads.layer(upload_headers))
         .with_state(state);
-    // The MCP endpoint calls the API through the same router, checks and all.
+    // The MCP endpoint and background exports call the API through the same router, checks and all.
     let _ = app_state.app.set(app.clone());
+    // Last: tasks may call the app.
+    queue::spawn(app_state, queue_workers);
     Ok(app)
 }

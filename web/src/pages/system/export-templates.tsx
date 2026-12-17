@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
+import { exportInBackground } from '@/lib/exports'
 import { usePermission } from '@/lib/permission'
 import { errorMessage, formatTime } from '@/lib/queries'
 import type { Page } from '@/lib/types'
@@ -249,14 +250,8 @@ function ExportDialog({ template, onClose }: { template: Template; onClose: () =
   const params = [...new Set(template.conditions.map((c) => c.param))]
   const run = async () => {
     setBusy(true)
-    try {
-      await api.download(`/export-templates/${template.key}/export`, values)
-      onClose()
-    } catch (e) {
-      toast.error(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
+    await exportInBackground(`/export-templates/${template.key}/export`, values)
+    onClose()
   }
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -317,8 +312,9 @@ export default function ExportTemplatesPage() {
   })
   const download = async (tpl: Template, kind: 'export' | 'sample') => {
     if (kind === 'export' && tpl.conditions.length) return setExporting(tpl)
+    if (kind === 'export') return exportInBackground(`/export-templates/${tpl.key}/export`)
     try {
-      await api.download(`/export-templates/${tpl.key}/${kind}`)
+      await api.download(`/export-templates/${tpl.key}/sample`)
     } catch (e) {
       toast.error(errorMessage(e))
     }

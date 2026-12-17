@@ -48,6 +48,11 @@ built with **Rust (Axum + SeaORM)** on the back end and **React + shadcn/ui** on
   front-end pages and UI slots (e.g. the dashboard) are picked up by folder. `notice` is the example.
   A plugin can be packed as a zip and imported into another checkout from the UI.
 - **Scheduled jobs**: cron schedules (seconds optional), run now, run history, handlers from code.
+- **Task queue**: mail and exports run in the background, kept in the database so a restart loses
+  nothing; failures are retried with growing waits, a dead server's tasks are taken over, and what
+  fails for good is listed with its reason and a retry button. Plugins add their own tasks.
+- **Notifications**: a bell with the unread count, live pop-ups (server-sent events) and a
+  notification center; send one to everyone, to roles or to chosen users, or from code.
 - **Dictionaries and parameters**: enum values with colored tags for forms and tables; key/value
   settings, some public (site name, footer).
 - **Media library**: uploads with type allowlist and size limit, grid/list view, avatars, nested
@@ -173,6 +178,7 @@ Environment variables (or `server/.env`):
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | account lockout |
 | `SINGLE_LOGIN` | `false` | a new sign-in ends the user's other sessions |
 | `SCHEDULER` | `true` | run scheduled jobs in this process (several instances are safe: each run is claimed once) |
+| `QUEUE_WORKERS` | `4` | background tasks (mail, exports) this process runs at a time; `0` leaves them to other instances, so at least one must run them |
 | `REDIS_URL` | unset | e.g. `redis://:password@host:6379/0`; needed to run **several instances**: captchas, login failures and reset codes are shared, and changes to permissions and system settings reach every instance at once. With bucket storage, unfinished chunked uploads are kept in the bucket too, so any instance can take the next piece; with local storage, put `UPLOAD_DIR` and `UPLOAD_DIR.parts` on a shared disk |
 | `SETUP_TOKEN` | random per start | token the first-run wizard asks for; printed in the log while setup is pending |
 | `ANTHROPIC_API_KEY` | unset | turns on **AI assist** with Claude (`claude-opus-5-5` unless `AI_MODEL` says otherwise); `ANTHROPIC_BASE_URL` for a proxy |
@@ -201,6 +207,9 @@ Only protected routes appear in the API list for granting to roles.
 
 ## Adding a feature
 
+**New here? Follow the [business module tutorial](docs/business-module.md)**: a complete example from
+table to production, with an action, a background task, a notification, a job and a test.
+
 **With the code generator** (*System → Code Generator*, start the server with `CODEGEN_ROOT=..`):
 fill in the fields or start from a table, preview, *Generate*, then restart `cargo run`. You get
 `server/src/plugins/<name>/` and `web/src/pages/plugins/<name>/index.tsx`, registered in
@@ -208,7 +217,7 @@ fill in the fields or start from a table, preview, *Generate*, then restart `car
 
 **As a plugin by hand**: implement `Plugin` (see `server/src/plugins/notice/`) and list it in
 `plugins::installed()`. `migrate` creates tables, `pages` adds menus, `routes` / `session_routes` add
-APIs, `jobs` adds job handlers. Put pages in `web/src/pages/plugins/<name>/`; to render into a UI
+APIs, `jobs` adds job handlers, `tasks` adds background tasks. Put pages in `web/src/pages/plugins/<name>/`; to render into a UI
 slot, export `slots` from `web/src/plugins/<name>/index.tsx`.
 
 **In the core**:
@@ -233,7 +242,9 @@ server/
   src/plugins/      the Plugin trait, installed plugins, the notice example
   src/codegen/      code generator: spec, templates, table introspection
   src/jobs/         scheduler and built-in job handlers
-  tests/rbac.rs     end-to-end tests on in-memory SQLite
+  src/queue.rs      background task queue (built-in tasks in src/queue/)
+  src/notify.rs     notifications
+  tests/api/        end-to-end tests, one file per area, on in-memory SQLite
 web/
   src/pages/        pages, resolved from menu.component
   src/components/   layout, dynamic page loader, shared UI
@@ -258,7 +269,7 @@ PostgreSQL or MySQL (as CI does), point `TEST_DATABASE_URL` at a server; each te
 `rusteck_t_*` database there:
 
 ```bash
-cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgres cargo test --test rbac
+cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgres cargo test --test api
 ```
 
 ## Roadmap
@@ -274,6 +285,7 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
       custom generator templates
 - [x] Multi-tenancy, form designer, AI assist (Claude / OpenAI-compatible), MCP server, plugin
       packages, token scopes and rate limits, several databases and choosing one in the browser
+- [x] Task queue with retries, background exports, live notifications
 
 Contributions are welcome. Please run the checks above before opening a pull request.
 

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use sea_orm::{DatabaseConnection, DatabaseTransaction, EntityTrait, Schema};
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::{jobs::Handler, seed::Page, state::AppState};
+use crate::{jobs::Handler, queue::Task, seed::Page, state::AppState};
 
 #[sea_orm_migration::async_trait::async_trait]
 pub trait Plugin: Send + Sync + 'static {
@@ -58,6 +58,12 @@ pub trait Plugin: Send + Sync + 'static {
     fn jobs(&self) -> Vec<Handler> {
         Vec::new()
     }
+
+    /// Background tasks its code pushes with [`Push`](crate::queue::Push). Start keys with the
+    /// plugin's name.
+    fn tasks(&self) -> Vec<Task> {
+        Vec::new()
+    }
 }
 
 /// The plugins this build runs. Add yours here.
@@ -68,7 +74,6 @@ pub fn installed() -> Vec<Arc<dyn Plugin>> {
     ]
 }
 
-/// Creates an entity's table and indexes unless they exist.
 /// Adds `tenant_id` to a generated table made before it had one.
 pub async fn add_tenant_column(db: &DatabaseConnection, table: &str) -> Result<(), sea_orm::DbErr> {
     use sea_orm::sea_query::{Alias, ColumnDef, Table};
@@ -81,6 +86,7 @@ pub async fn add_tenant_column(db: &DatabaseConnection, table: &str) -> Result<(
     manager.alter_table(Table::alter().table(Alias::new(table)).add_column(column).to_owned()).await
 }
 
+/// Creates an entity's table and indexes unless they exist.
 pub async fn create_table<E: EntityTrait>(db: &DatabaseConnection, entity: E) -> Result<(), sea_orm::DbErr> {
     use sea_orm::ConnectionTrait;
     let backend = db.get_database_backend();

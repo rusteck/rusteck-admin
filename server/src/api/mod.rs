@@ -13,6 +13,7 @@ pub mod dashboard;
 pub mod dicts;
 pub mod error_logs;
 pub mod export_templates;
+pub mod exports;
 pub mod file_categories;
 pub mod files;
 pub mod forms;
@@ -21,8 +22,10 @@ pub mod login_logs;
 pub mod logs;
 pub mod mcp;
 pub mod menus;
+pub mod notifications;
 pub mod params;
 pub mod plugins;
+pub mod queue;
 pub mod recover;
 pub mod roles;
 pub mod setup;
@@ -87,6 +90,8 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(export_templates::session_routes())
         .merge(forms::session_routes())
         .merge(ai::session_routes())
+        .merge(notifications::session_routes())
+        .merge(exports::session_routes())
         .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
@@ -115,6 +120,8 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(ai::routes())
         .merge(mcp::routes())
         .merge(tenants::routes())
+        .merge(notifications::routes())
+        .merge(queue::routes())
         .merge(plugin_routes)
         .merge(system::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));

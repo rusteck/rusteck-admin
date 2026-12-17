@@ -32,6 +32,10 @@ pub struct AppState {
     pub storage: Arc<Storage>,
     /// Handlers scheduled jobs can run.
     pub jobs: Arc<crate::jobs::Registry>,
+    /// Background tasks and the code behind them.
+    pub queue: Arc<crate::queue::Queue>,
+    /// Tells open notification streams to look.
+    pub hub: Arc<crate::notify::Hub>,
     pub plugins: Arc<Vec<Arc<dyn crate::plugins::Plugin>>>,
     pub codegen_root: Option<Arc<std::path::PathBuf>>,
     pub setup_token: Option<Arc<str>>,

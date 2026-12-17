@@ -22,6 +22,7 @@ import { useAuth } from '@/stores/auth'
 import { useSettings } from '@/stores/settings'
 import { useTabs } from '@/stores/tabs'
 import { CommandSearch } from './command-search'
+import { NotificationBell } from './notification-bell'
 import { ProgressBar } from './progress-bar'
 import { SettingsSheet } from './settings-sheet'
 
@@ -199,6 +200,7 @@ export function Header() {
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <CommandSearch />
         <FullscreenButton />
+        <NotificationBell />
         <LocaleMenu />
         <ThemeToggle />
         <SettingsSheet />

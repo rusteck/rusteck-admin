@@ -26,6 +26,7 @@ const PLATFORM_ONLY: &[&str] = &[
     "/api/params",
     "/api/sysconfig",
     "/api/jobs",
+    "/api/queue",
     "/api/plugins",
     "/api/codegen",
     "/api/ai/codegen",

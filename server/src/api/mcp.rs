@@ -191,6 +191,9 @@ async fn call_endpoint(state: &AppState, headers: &HeaderMap, args: &Value) -> V
     };
     let status = res.status();
     let kind = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+    if kind.starts_with("text/event-stream") {
+        return tool_text("that endpoint is a live stream; it can't be read here".into(), true);
+    }
     let bytes = to_bytes(res.into_body(), 20 * 1024 * 1024).await.unwrap_or_default();
     let text = if kind.starts_with("application/json") || kind.starts_with("text/") {
         let mut s = String::from_utf8_lossy(&bytes).into_owned();
