@@ -48,7 +48,7 @@ async fn codegen_previews_writes_and_removes_plugins() {
     let registry = "pub mod notice;\n// codegen:mods\n\nfn installed() {\n    vec![\n        Arc::new(notice::NoticePlugin),\n        // codegen:installed\n    ]\n}\n";
     std::fs::write(root.join("server/src/plugins/mod.rs"), registry).unwrap();
     let db = test_db().await;
-    let settings = rusteck_server::Settings { codegen_root: Some(root.clone()), ..Default::default() };
+    let settings = rusteck_server::Settings { codegen_root: Some(root.clone()), ..test_settings() };
     let app = rusteck_server::build_app_with(db, Jwt::new("test-secret", 1), settings).await.unwrap();
     let admin = login(&app, "admin").await;
 
@@ -164,7 +164,7 @@ async fn codegen_previews_writes_and_removes_plugins() {
 async fn codegen_templates_can_be_overridden_per_checkout() {
     let root = std::env::temp_dir().join(format!("rusteck-tpl-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&root).unwrap();
-    let settings = rusteck_server::Settings { codegen_root: Some(root.clone()), ..Default::default() };
+    let settings = rusteck_server::Settings { codegen_root: Some(root.clone()), ..test_settings() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let admin = login(&app, "admin").await;
     let (_, list) = call(&app, Method::GET, "/api/codegen/templates", Some(&admin), None).await;
@@ -246,7 +246,7 @@ async fn plugins_travel_as_packages_between_checkouts() {
     std::fs::write(from.join("web/src/pages/plugins/shop/index.tsx"), "export default 1\n").unwrap();
 
     let app_on = |root: std::path::PathBuf| async move {
-        let settings = rusteck_server::Settings { codegen_root: Some(root), ..Default::default() };
+        let settings = rusteck_server::Settings { codegen_root: Some(root), ..test_settings() };
         rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap()
     };
     let source = app_on(from.clone()).await;
@@ -303,7 +303,7 @@ async fn plugins_and_generated_code_can_use_another_database() {
     let plugins =
         || -> Vec<std::sync::Arc<dyn rusteck_server::plugins::Plugin>> { vec![std::sync::Arc::new(ReportsPlugin)] };
     // Without the database it names, the server refuses to start.
-    let settings = rusteck_server::Settings { plugins: plugins(), ..Default::default() };
+    let settings = rusteck_server::Settings { plugins: plugins(), ..test_settings() };
     let err = rusteck_server::build_app_with(test_db().await, Jwt::new("t", 1), settings).await.err().unwrap();
     assert!(err.to_string().contains("DATABASE_URL_REPORTS"), "{err}");
 
@@ -312,7 +312,7 @@ async fn plugins_and_generated_code_can_use_another_database() {
     let settings = rusteck_server::Settings {
         plugins: plugins(),
         databases: [("reports".to_owned(), reports.clone())].into(),
-        ..Default::default()
+        ..test_settings()
     };
     let app = rusteck_server::build_app_with(main.clone(), Jwt::new("t", 1), settings).await.unwrap();
     assert!(reports.execute_unprepared("SELECT * FROM report_rows").await.is_ok(), "table in the reports database");

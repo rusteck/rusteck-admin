@@ -4,7 +4,7 @@ use axum::{
     Router,
     http::{Method, StatusCode},
 };
-use rusteck_server::{auth::Jwt, build_app};
+use rusteck_server::{auth::Jwt, build_app_with};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -49,7 +49,7 @@ async fn ai_drafts_forms_and_specs_through_claude() {
     ]});
     let (url, seen) = fake_claude(vec![bad_form, form, spec]).await;
     let ai = rusteck_server::ai::Ai::new(rusteck_server::ai::Provider::Anthropic, &url, "test-key", None).unwrap();
-    let settings = rusteck_server::Settings { ai: Some(std::sync::Arc::new(ai)), ..Default::default() };
+    let settings = rusteck_server::Settings { ai: Some(std::sync::Arc::new(ai)), ..test_settings() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let admin = login(&app, "admin").await;
 
@@ -79,7 +79,7 @@ async fn ai_drafts_forms_and_specs_through_claude() {
     assert!(seen[1].1["messages"][0]["content"].as_str().unwrap().contains("rejected"));
 
     // Without a key the endpoints say how to turn it on.
-    let plain = build_app(test_db().await, Jwt::new("test-secret", 1)).await.unwrap();
+    let plain = build_app_with(test_db().await, Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let admin = login(&plain, "admin").await;
     let (code, res) = call(&plain, Method::POST, "/api/ai/forms", Some(&admin), Some(json!({"prompt": "x"}))).await;
     assert_eq!(code, StatusCode::BAD_REQUEST);
