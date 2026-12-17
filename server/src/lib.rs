@@ -6,7 +6,6 @@ pub mod auth;
 pub mod client;
 pub mod codegen;
 pub mod config;
-pub mod datascope;
 pub mod dbsetup;
 pub mod entity;
 pub mod error;
@@ -16,14 +15,18 @@ pub mod kv;
 pub mod mail;
 pub mod middleware;
 pub mod migration;
+pub mod modules;
 pub mod notify;
 pub mod plugins;
 pub mod queue;
+pub mod scope;
 pub mod security;
 pub mod seed;
 pub mod state;
 pub mod storage;
-pub mod tenant;
+
+/// Compatibility: prefer `crate::scope::{tenant, datascope, query}` in new code.
+pub use scope::{datascope, tenant};
 
 use std::sync::{Arc, OnceLock};
 

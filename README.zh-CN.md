@@ -156,8 +156,9 @@ cd server && cargo build --release
 
 **在核心中新增**：
 
-1. **后端**：在 `server/src/api/` 新建模块，handler 加 `#[utoipa::path]`，把 `routes()` 合并进 `api/mod.rs` 的受保护路由；
-   新表放在 `server/src/entity/`，并在 `server/src/migration.rs` 加迁移。
+1. **后端（推荐竖切）**：参考 `server/src/modules/users/`（`dto` + `service` + 薄 `api`），列表/读写走 `crate::scope::query`
+   （租户 + 数据权限统一入口），再把 `routes()` 合并进 `api/mod.rs`；新表放在 `server/src/entity/`，并在
+   `server/src/migration.rs` 加迁移。过渡期也可仍写在 `server/src/api/`，但新逻辑请优先放进 `modules/`。
 2. 重启服务，新路由自动登记。
 3. **前端**：新增 `web/src/pages/<name>.tsx`（default export）。
 4. 界面中：*System → Menus* 新增菜单、component 填 `<name>`，再到 *System → Roles* 给角色分配菜单和 API。

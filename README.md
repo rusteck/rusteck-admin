@@ -222,9 +222,10 @@ slot, export `slots` from `web/src/plugins/<name>/index.tsx`.
 
 **In the core**:
 
-1. **Back end**: add a module under `server/src/api/`, annotate handlers with `#[utoipa::path]`, and
-   merge its `routes()` into the protected router in `api/mod.rs`. New entities go in
-   `server/src/entity/` with a migration in `server/src/migration.rs`.
+1. **Back end (prefer a vertical slice)**: follow `server/src/modules/users/` (`dto` + `service` + thin
+   `api`), use `crate::scope::query` for tenant + data-scope filtering, and merge `routes()` into
+   `api/mod.rs`. New entities go in `server/src/entity/` with a migration in `server/src/migration.rs`.
+   Existing code under `server/src/api/` still works; put new logic in `modules/` when you can.
 2. Restart the server: the new routes are registered automatically.
 3. **Front end**: add `web/src/pages/<name>.tsx` (default export).
 4. In the UI: *System → Menus* add a menu with component `<name>`, then grant the menu and the
