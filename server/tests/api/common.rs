@@ -6,10 +6,21 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use rusteck_server::{auth::Jwt, build_app};
+use rusteck_server::{Settings, auth::Jwt, build_app_with};
 use sea_orm::Database;
 use serde_json::{Value, json};
 use tower::ServiceExt;
+
+/// Quiet defaults for API tests: no queue workers, so parallel suites do not exhaust
+/// Postgres/MySQL when runtimes are torn down while workers still hold pool slots.
+pub fn test_settings() -> Settings {
+    Settings { queue_workers: 0, ..Settings::default() }
+}
+
+/// Same as [`test_settings`], but with background workers (exports, mailed password resets, …).
+pub fn test_settings_with_queue() -> Settings {
+    Settings { queue_workers: 2, ..Settings::default() }
+}
 
 /// In-memory SQLite, or a fresh database on the server `TEST_DATABASE_URL` points at
 /// (`postgres://…/postgres`, `mysql://…/mysql`); databases are named `rusteck_t_*`.
@@ -18,12 +29,21 @@ pub async fn test_db() -> sea_orm::DatabaseConnection {
     let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
         return Database::connect("sqlite::memory:").await.unwrap();
     };
+    // One CREATE DATABASE at a time: parallel connects to the admin DB stampede easily.
+    static CREATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let name = format!("rusteck_t_{}", uuid::Uuid::new_v4().simple());
-    let server = Database::connect(ConnectOptions::new(&url).max_connections(1).to_owned()).await.unwrap();
+    let _guard = CREATE.lock().await;
+    let mut admin = ConnectOptions::new(&url);
+    admin.max_connections(1).connect_timeout(std::time::Duration::from_secs(10));
+    let server = Database::connect(admin).await.unwrap();
     server.execute_unprepared(&format!("CREATE DATABASE {name}")).await.unwrap();
     server.close().await.unwrap();
+    drop(_guard);
     let (base, _) = url.rsplit_once('/').unwrap();
-    Database::connect(ConnectOptions::new(format!("{base}/{name}")).max_connections(4).to_owned()).await.unwrap()
+    // Small pools: most tests are sequential per app; workers share this pool when enabled.
+    let mut opts = ConnectOptions::new(format!("{base}/{name}"));
+    opts.max_connections(2).connect_timeout(std::time::Duration::from_secs(10));
+    Database::connect(opts).await.unwrap()
 }
 
 /// Operation logs are written in the background, after the response.
@@ -33,7 +53,7 @@ pub async fn logs_written() {
 
 pub async fn app() -> Router {
     let db = test_db().await;
-    build_app(db, Jwt::new("test-secret", 1)).await.unwrap()
+    build_app_with(db, Jwt::new("test-secret", 1), test_settings()).await.unwrap()
 }
 
 pub async fn call(

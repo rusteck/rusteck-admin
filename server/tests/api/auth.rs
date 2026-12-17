@@ -77,7 +77,7 @@ async fn lockout_after_max_failures() {
     let app = rusteck_server::build_app_with(
         db,
         Jwt::new("test-secret", 1),
-        rusteck_server::Settings { security, ..Default::default() },
+        rusteck_server::Settings { security, ..test_settings() },
     )
     .await
     .unwrap();
@@ -104,7 +104,7 @@ async fn mailed(mailer: &rusteck_server::mail::Mailer) -> Vec<rusteck_server::ma
 #[tokio::test]
 async fn password_reset_by_mailed_code() {
     let mailer = std::sync::Arc::new(rusteck_server::mail::Mailer::memory("rusteck <noreply@example.com>"));
-    let settings = rusteck_server::Settings { mailer: Some(mailer.clone()), ..Default::default() };
+    let settings = rusteck_server::Settings { mailer: Some(mailer.clone()), ..test_settings_with_queue() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 24), settings).await.unwrap();
     let (_, options) = call(&app, Method::GET, "/api/auth/options", None, None).await;
     assert_eq!(options["data"]["password_reset"], true);
@@ -154,7 +154,7 @@ async fn password_reset_by_mailed_code() {
 #[tokio::test]
 async fn too_many_wrong_reset_codes_burn_the_code() {
     let mailer = std::sync::Arc::new(rusteck_server::mail::Mailer::memory("noreply@example.com"));
-    let settings = rusteck_server::Settings { mailer: Some(mailer.clone()), ..Default::default() };
+    let settings = rusteck_server::Settings { mailer: Some(mailer.clone()), ..test_settings_with_queue() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 24), settings).await.unwrap();
     let admin = login(&app, "admin").await;
     let profile = json!({"nickname": "Administrator", "email": "admin@example.com", "phone": null});
