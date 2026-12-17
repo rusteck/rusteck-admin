@@ -73,6 +73,7 @@ impl Config {
                 }),
                 // SCHEDULER=false keeps this instance from running jobs.
                 scheduler: parse("SCHEDULER").unwrap_or(true),
+                queue_workers: parse("QUEUE_WORKERS").unwrap_or(4),
                 plugins: crate::plugins::installed(),
                 codegen_root: std::env::var("CODEGEN_ROOT").ok().filter(|s| !s.is_empty()).map(Into::into),
                 // Unset: a fresh one per start, printed in the log while setup is pending.

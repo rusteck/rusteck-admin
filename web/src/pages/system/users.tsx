@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Ban, CircleCheck, FileSpreadsheet, KeyRound, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { Ban, CircleCheck, FileSpreadsheet, KeyRound, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, Field, PageHeader, useForm } from '@/components/common'
@@ -8,6 +8,7 @@ import { TemplateExportMenu } from '@/components/template-export-menu'
 import { type Column, DataTable, usePaging } from '@/components/data-table'
 import { FilterSelect } from '@/components/filter-select'
 import { SearchInput } from '@/components/search-input'
+import { SendNotificationDialog } from '@/components/send-notification'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -248,6 +249,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<{ user: User | null } | null>(null)
   const [resetting, setResetting] = useState<User | null>(null)
   const [importing, setImporting] = useState(false)
+  const [notifying, setNotifying] = useState<{ ids?: number[] } | null>(null)
 
   const query = useQuery({
     queryKey: ['users', paging.page, paging.pageSize, filters],
@@ -358,7 +360,7 @@ export default function UsersPage() {
             loading={query.isFetching}
             onRefresh={() => query.refetch()}
             pagination={paging.props(query.data?.total ?? 0)}
-            selection={can('system:user:edit') || can('system:user:delete') ? { selected, onChange: setSelected, disabled: (u) => u.id === me?.id } : undefined}
+            selection={can('system:user:edit') || can('system:user:delete') || can('system:notification:send') ? { selected, onChange: setSelected, disabled: (u) => u.id === me?.id } : undefined}
             filters={
               <>
                 <SearchInput value={filters.keyword} onChange={(keyword) => filter({ keyword })} placeholder={t.users.searchPlaceholder} />
@@ -378,6 +380,9 @@ export default function UsersPage() {
             }
             actions={
               <>
+                {can('system:notification:send') && (
+                  <Button variant="outline" size="sm" onClick={() => setNotifying({})}><Send /> {t.notifications.send}</Button>
+                )}
                 {can('system:user:import') && (
                   <Button variant="outline" size="sm" onClick={() => setImporting(true)}><Upload /> {t.common.import}</Button>
                 )}
@@ -392,6 +397,9 @@ export default function UsersPage() {
             }
             batchActions={
               <>
+                {can('system:notification:send') && (
+                  <Button variant="ghost" size="sm" onClick={() => setNotifying({ ids: selectedIds })}><Send /> {t.notifications.send}</Button>
+                )}
                 {can('system:user:edit') && (
                   <>
                     <Button variant="ghost" size="sm" onClick={() => setStatus.mutate({ ids: selectedIds, enabled: true })}>
@@ -417,6 +425,7 @@ export default function UsersPage() {
       </Card>
       {editing && <UserDialog user={editing.user} onClose={() => setEditing(null)} />}
       {resetting && <PasswordDialog user={resetting} onClose={() => setResetting(null)} />}
+      {notifying && <SendNotificationDialog userIds={notifying.ids} roles={roles} onClose={() => setNotifying(null)} />}
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
     </>
   )
