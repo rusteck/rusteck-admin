@@ -11,15 +11,10 @@ use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFi
 use serde::Serialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::{
-    entity::queue_job,
-    queue,
-    state::AppState,
-};
+use crate::{entity::queue_job, queue, state::AppState};
 
-static START_UNIX: LazyLock<f64> = LazyLock::new(|| {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
-});
+static START_UNIX: LazyLock<f64> =
+    LazyLock::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
 
 pub fn touch_start_time() {
     LazyLock::force(&START_UNIX);
@@ -85,9 +80,5 @@ async fn db_ping(state: &AppState) -> bool {
 }
 
 async fn count_status(state: &AppState, status: &str) -> u64 {
-    queue_job::Entity::find()
-        .filter(queue_job::Column::Status.eq(status))
-        .count(&state.db)
-        .await
-        .unwrap_or(0)
+    queue_job::Entity::find().filter(queue_job::Column::Status.eq(status)).count(&state.db).await.unwrap_or(0)
 }

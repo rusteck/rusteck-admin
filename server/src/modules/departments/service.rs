@@ -53,10 +53,7 @@ fn build_tree(list: &[DepartmentVo]) -> Vec<DepartmentNode> {
         let Some(items) = by_parent.remove(&parent) else { return Vec::new() };
         let mut items: Vec<&DepartmentVo> = items;
         items.sort_by(|a, b| a.sort.cmp(&b.sort).then(a.id.cmp(&b.id)));
-        items
-            .into_iter()
-            .map(|d| DepartmentNode { dept: d.clone(), children: attach(d.id, by_parent) })
-            .collect()
+        items.into_iter().map(|d| DepartmentNode { dept: d.clone(), children: attach(d.id, by_parent) }).collect()
     }
     attach(0, &mut by_parent)
 }
@@ -82,10 +79,8 @@ fn to_vo(d: department::Model) -> DepartmentVo {
 }
 
 pub async fn find(state: &AppState, current: &CurrentUser, id: i64) -> Result<department::Model, AppError> {
-    let d = department::Entity::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("department"))?;
+    let d =
+        department::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("department"))?;
     tenant::ensure_own(current, d.tenant_id, "department")?;
     Ok(d)
 }
@@ -103,7 +98,9 @@ async fn ensure_parent(
     tenant_id: i64,
     parent_id: Option<i64>,
 ) -> Result<(), AppError> {
-    let Some(pid) = parent_id else { return Ok(()); };
+    let Some(pid) = parent_id else {
+        return Ok(());
+    };
     let p = find(state, current, pid).await?;
     if p.tenant_id != tenant_id {
         return Err(AppError::bad_request("parent department belongs to another tenant"));
@@ -140,12 +137,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: DepartmentReq)
     Ok(created.id)
 }
 
-pub async fn update(
-    state: &AppState,
-    current: &CurrentUser,
-    id: i64,
-    req: DepartmentReq,
-) -> Result<(), AppError> {
+pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: DepartmentReq) -> Result<(), AppError> {
     let name = req.name.trim().to_string();
     if name.is_empty() {
         return Err(AppError::bad_request("name is required"));

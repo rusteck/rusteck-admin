@@ -53,11 +53,7 @@ async fn update_position(
 
 /// Delete position
 #[utoipa::path(delete, path = "/positions/{id}", tag = "positions", security(("bearer" = [])))]
-async fn delete_position(
-    State(state): State<AppState>,
-    current: CurrentUser,
-    Path(id): Path<i64>,
-) -> ApiResult<()> {
+async fn delete_position(State(state): State<AppState>, current: CurrentUser, Path(id): Path<i64>) -> ApiResult<()> {
     service::delete_one(&state, &current, id).await?;
     ok_empty()
 }

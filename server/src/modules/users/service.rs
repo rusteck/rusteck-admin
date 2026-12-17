@@ -8,9 +8,7 @@ use sea_orm::{
     QueryFilter, QuerySelect, Set, TransactionTrait, sea_query::Expr,
 };
 
-use super::dto::{
-    CreateUserReq, ImportError, ImportResult, UpdateUserReq, UserQuery, UserVo, UsersStatusReq,
-};
+use super::dto::{CreateUserReq, ImportError, ImportResult, UpdateUserReq, UserQuery, UserVo, UsersStatusReq};
 use crate::{
     api::{PageData, PageQuery, auth::RoleBrief},
     auth::hash_password,
@@ -30,11 +28,7 @@ pub fn non_empty(v: Option<String>) -> Option<String> {
 /// Column names shared by export, template and import.
 const COLUMNS: [&str; 7] = ["username", "nickname", "email", "phone", "roles", "enabled", "password"];
 
-pub async fn list(
-    state: &AppState,
-    current: &CurrentUser,
-    q: &UserQuery,
-) -> Result<PageData<UserVo>, AppError> {
+pub async fn list(state: &AppState, current: &CurrentUser, q: &UserQuery) -> Result<PageData<UserVo>, AppError> {
     let select = filtered(state, current, q).await?;
     let (page, page_size) = PageQuery { page: q.page, page_size: q.page_size, keyword: None }.bounds();
     let paginator = select.paginate(&state.db, page_size);
@@ -125,13 +119,17 @@ async fn ensure_org_refs<C: ConnectionTrait>(
     position_id: Option<i64>,
 ) -> Result<(), AppError> {
     if let Some(id) = dept_id {
-        let d = department::Entity::find_by_id(id).one(db).await?.ok_or_else(|| AppError::bad_request("unknown department"))?;
+        let d = department::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .ok_or_else(|| AppError::bad_request("unknown department"))?;
         if d.tenant_id != tenant {
             return Err(AppError::bad_request("department belongs to another tenant"));
         }
     }
     if let Some(id) = position_id {
-        let p = position::Entity::find_by_id(id).one(db).await?.ok_or_else(|| AppError::bad_request("unknown position"))?;
+        let p =
+            position::Entity::find_by_id(id).one(db).await?.ok_or_else(|| AppError::bad_request("unknown position"))?;
         if p.tenant_id != tenant {
             return Err(AppError::bad_request("position belongs to another tenant"));
         }
@@ -167,10 +165,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
         fields.push(FieldError { field: "username".into(), message: "username is required".into() });
     }
     if req.password.len() < 6 {
-        fields.push(FieldError {
-            field: "password".into(),
-            message: "password must be at least 6 characters".into(),
-        });
+        fields.push(FieldError { field: "password".into(), message: "password must be at least 6 characters".into() });
     }
     if !fields.is_empty() {
         return Err(AppError::validation(fields));
@@ -208,12 +203,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
     Ok(created.id)
 }
 
-pub async fn update(
-    state: &AppState,
-    current: &CurrentUser,
-    id: i64,
-    req: UpdateUserReq,
-) -> Result<(), AppError> {
+pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: UpdateUserReq) -> Result<(), AppError> {
     let u = query::ensure_user(&state.db, current, id).await?;
     if id == current.id && !req.enabled {
         return Err(AppError::bad_request("you cannot disable your own account"));

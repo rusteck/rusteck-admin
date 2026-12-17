@@ -46,11 +46,7 @@ async fn list_forms(
 /// Create a form
 #[utoipa::path(post, path = "/forms", tag = "forms", request_body = FormReq, security(("bearer" = [])),
     responses((status = 200, body = i64)))]
-async fn create_form(
-    State(state): State<AppState>,
-    current: CurrentUser,
-    Json(req): Json<FormReq>,
-) -> ApiResult<i64> {
+async fn create_form(State(state): State<AppState>, current: CurrentUser, Json(req): Json<FormReq>) -> ApiResult<i64> {
     ok(service::create(&state, &current, req).await?)
 }
 
@@ -68,11 +64,7 @@ async fn update_form(
 
 /// Delete forms and their answers
 #[utoipa::path(delete, path = "/forms", tag = "forms", request_body = IdsBody, security(("bearer" = [])))]
-async fn delete_forms(
-    State(state): State<AppState>,
-    current: CurrentUser,
-    Json(body): Json<IdsBody>,
-) -> ApiResult<()> {
+async fn delete_forms(State(state): State<AppState>, current: CurrentUser, Json(body): Json<IdsBody>) -> ApiResult<()> {
     service::delete_many(&state, &current, body).await?;
     ok_empty()
 }
