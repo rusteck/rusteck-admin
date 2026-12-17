@@ -129,7 +129,8 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(notifications::routes())
         .merge(queue::routes())
         .merge(plugin_routes)
-        .merge(system::routes());
+        .merge(system::routes())
+        .merge(health::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));
     let _ = state.protected_routes.set(protected_routes);
     // Layers run bottom-up: auth, then operation log, then the permission check.

@@ -55,7 +55,8 @@ docker compose --profile demo up --build
 
 | Probe | URL |
 |------|------|
-| health / ready / metrics | `/api/healthz` · `/api/readyz` · `/api/metrics` |
+| health / ready (public) | `/api/healthz` · `/api/readyz` |
+| metrics (auth) | `/api/metrics` — bearer token with permission |
 | API docs | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > Use a real `JWT_SECRET` on any shared host; prefer PostgreSQL / MySQL in production.
