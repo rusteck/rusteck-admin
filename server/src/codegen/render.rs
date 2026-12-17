@@ -7,6 +7,9 @@ use super::{FieldSpec, GeneratedFile, IdKind, Kind, Spec, pascal};
 
 const ENTITY: &str = include_str!("templates/entity.rs.tpl");
 const MODULE: &str = include_str!("templates/mod.rs.tpl");
+const DTO: &str = include_str!("templates/dto.rs.tpl");
+const SERVICE: &str = include_str!("templates/service.rs.tpl");
+const API: &str = include_str!("templates/api.rs.tpl");
 const PAGE: &str = include_str!("templates/page.tsx.tpl");
 
 /// A Rust string literal.
@@ -20,7 +23,8 @@ fn js(s: &str) -> String {
 }
 
 /// The files the generator fills, by name. A checkout can override each one.
-pub const TEMPLATE_NAMES: [&str; 3] = ["entity.rs.tpl", "mod.rs.tpl", "page.tsx.tpl"];
+pub const TEMPLATE_NAMES: [&str; 6] =
+    ["api.rs.tpl", "dto.rs.tpl", "entity.rs.tpl", "mod.rs.tpl", "page.tsx.tpl", "service.rs.tpl"];
 
 /// Where a checkout keeps its overrides, relative to `CODEGEN_ROOT`.
 pub const OVERRIDE_DIR: &str = "server/codegen-templates";
@@ -28,9 +32,12 @@ pub const OVERRIDE_DIR: &str = "server/codegen-templates";
 /// The built-in text of a template.
 pub fn builtin(name: &str) -> Option<&'static str> {
     match name {
+        "api.rs.tpl" => Some(API),
+        "dto.rs.tpl" => Some(DTO),
         "entity.rs.tpl" => Some(ENTITY),
         "mod.rs.tpl" => Some(MODULE),
         "page.tsx.tpl" => Some(PAGE),
+        "service.rs.tpl" => Some(SERVICE),
         _ => None,
     }
 }
@@ -103,8 +110,11 @@ impl Extra {
             return Err(format!("the target must be a file under {}", EXTRA_ROOTS.join(" or ")));
         }
         if [
+            "server/src/plugins/__NAME__/api.rs",
+            "server/src/plugins/__NAME__/dto.rs",
             "server/src/plugins/__NAME__/entity.rs",
             "server/src/plugins/__NAME__/mod.rs",
+            "server/src/plugins/__NAME__/service.rs",
             "web/src/pages/plugins/__NAME__/index.tsx",
         ]
         .contains(&target)
@@ -144,15 +154,26 @@ impl Extra {
 
 /// The templates a render uses.
 pub struct Templates {
+    pub api: String,
+    pub dto: String,
     pub entity: String,
     pub module: String,
     pub page: String,
+    pub service: String,
     pub extras: Vec<Extra>,
 }
 
 impl Templates {
     pub fn builtin() -> Self {
-        Self { entity: ENTITY.into(), module: MODULE.into(), page: PAGE.into(), extras: Vec::new() }
+        Self {
+            api: API.into(),
+            dto: DTO.into(),
+            entity: ENTITY.into(),
+            module: MODULE.into(),
+            page: PAGE.into(),
+            service: SERVICE.into(),
+            extras: Vec::new(),
+        }
     }
 
     /// The built-ins with any override found in `root`'s [`OVERRIDE_DIR`], plus its extras.
@@ -162,9 +183,12 @@ impl Templates {
                 .unwrap_or_else(|| builtin(name).expect("known template").to_owned())
         };
         Self {
+            api: read("api.rs.tpl"),
+            dto: read("dto.rs.tpl"),
             entity: read("entity.rs.tpl"),
             module: read("mod.rs.tpl"),
             page: read("page.tsx.tpl"),
+            service: read("service.rs.tpl"),
             extras: root.map(Extra::load_all).unwrap_or_default(),
         }
     }
@@ -197,7 +221,7 @@ fn render_extra(spec: &Spec, extra: &Extra) -> GeneratedFile {
 
 fn fill(template: &str, pairs: &[(&str, String)]) -> String {
     // A custom template may leave a placeholder out; the built-ins use them all.
-    let builtin = [ENTITY, MODULE, PAGE].contains(&template);
+    let builtin = [API, DTO, ENTITY, MODULE, PAGE, SERVICE].contains(&template);
     let mut out = template.to_owned();
     for (key, value) in pairs {
         debug_assert!(!builtin || out.contains(key), "{key} missing");
@@ -423,103 +447,110 @@ pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
         None => "format!(\"#{}\", r.id)".into(),
     };
     let description = if spec.description.trim().is_empty() { spec.title.trim() } else { spec.description.trim() };
+    let title_doc = spec.title.trim().replace(['\n', '\r'], " ");
+    let db_expr = match spec.alias() {
+        Some(alias) => format!("state.db_for({})", rs(alias)),
+        None => "&state.db".into(),
+    };
+    let database_fn = match spec.alias() {
+        Some(alias) => format!(
+            "\n    fn database(&self) -> Option<&'static str> {{\n        Some({})\n    }}\n",
+            rs(alias)
+        ),
+        None => String::new(),
+    };
+    let tenant_migrate = if spec.tenant {
+        format!("        super::add_tenant_column(db, \"{}\").await?;\n", spec.table())
+    } else {
+        String::new()
+    };
+    let query_mut = if searchable.is_empty() && filters.is_empty() && !spec.tenant {
+        "let ".into()
+    } else {
+        "let mut ".into()
+    };
+    let tenant_filter = if spec.tenant {
+        "    if let Some(t) = tenant_scope {\n        query = query.filter(Column::TenantId.eq(t));\n    }\n".into()
+    } else {
+        "    let _ = tenant_scope;\n".into()
+    };
+    let tenant_set = if spec.tenant {
+        "        tenant_id: Set(tenant::for_new(current, None)),\n".into()
+    } else {
+        String::new()
+    };
+    let tenant_check = if spec.tenant {
+        "    tenant::ensure_own(current, found.tenant_id, \"record\")?;\n".into()
+    } else {
+        String::new()
+    };
+    let tenant_delete = if spec.tenant {
+        "    let doomed = match tenant::scope(current) {\n        Some(t) => doomed.filter(Column::TenantId.eq(t)),\n        None => doomed,\n    };\n".into()
+    } else {
+        String::new()
+    };
+    let current = if spec.tenant { "current".into() } else { "_current".into() };
+    let id_into = if spec.id_kind == IdKind::Int { ".into()".into() } else { String::new() };
+
     let module = fill(
         &t.module,
         &[
-            ("__TITLE_DOC__", spec.title.trim().replace(['\n', '\r'], " ")),
-            ("__CONDITION__", if searchable.is_empty() { String::new() } else { "Condition, ".into() }),
+            ("__TITLE_DOC__", title_doc.clone()),
             ("__PASCAL__", pascal.clone()),
             ("__TITLE__", rs(spec.title.trim())),
             ("__ICON__", rs(&spec.icon)),
             ("__DESCRIPTION__", rs(description)),
+            ("__TENANT_MIGRATE__", tenant_migrate),
+            ("__NAME__", name.clone()),
+            ("__DATABASE_FN__", database_fn),
+        ],
+    );
+    let dto = fill(
+        &t.dto,
+        &[
+            ("__PASCAL__", pascal.clone()),
             ("__REQ_FIELDS__", req_fields),
             ("__VALIDATE__", validate),
-            (
-                "__QUERY_MUT__",
-                if searchable.is_empty() && filters.is_empty() && !spec.tenant {
-                    "let ".into()
-                } else {
-                    "let mut ".into()
-                },
-            ),
+            ("__FILTER_FIELDS__", filter_fields),
+        ],
+    );
+    let service = fill(
+        &t.service,
+        &[
+            ("__TITLE_DOC__", title_doc.clone()),
+            ("__CONDITION__", if searchable.is_empty() { String::new() } else { "Condition, ".into() }),
+            ("__QUERY_MUT__", query_mut),
             ("__Q__", if searchable.is_empty() { "_q".into() } else { "q".into() }),
             ("__F__", if filters.is_empty() { "_f".into() } else { "f".into() }),
+            ("__TENANT_FILTER__", tenant_filter),
             ("__SEARCH__", search),
-            ("__FILTER_FIELDS__", filter_fields),
             ("__FILTERS__", filters),
+            ("__NOW__", if spec.timestamps { "    let now = chrono::Utc::now();\n".into() } else { String::new() }),
+            ("__CREATE_SETS__", create_sets),
+            ("__TENANT_SET__", tenant_set),
+            ("__TENANT_CHECK__", tenant_check),
+            ("__UPDATE_SETS__", update_sets),
+            ("__TENANT_DELETE__", tenant_delete),
             ("__EXPORT_CELLS__", export_cells),
             ("__EXPORT_HEADERS__", export_headers.join(", ")),
             ("__LABEL__", label),
-            ("__NOW__", if spec.timestamps { "    let now = chrono::Utc::now();\n".into() } else { String::new() }),
-            ("__CREATE_SETS__", create_sets),
-            ("__CURRENT__", if spec.tenant { "current".into() } else { "_current".into() }),
-            (
-                "__TENANT_FILTER__",
-                if spec.tenant {
-                    "    if let Some(t) = tenant {\n        query = query.filter(Column::TenantId.eq(t));\n    }\n"
-                        .into()
-                } else {
-                    "    let _ = tenant;\n".into()
-                },
-            ),
-            (
-                "__TENANT_SET__",
-                if spec.tenant {
-                    "        tenant_id: Set(crate::tenant::for_new(&current, None)),\n".into()
-                } else {
-                    String::new()
-                },
-            ),
-            (
-                "__TENANT_CHECK__",
-                if spec.tenant {
-                    "    crate::tenant::ensure_own(&current, found.tenant_id, \"record\")?;\n".into()
-                } else {
-                    String::new()
-                },
-            ),
-            (
-                "__TENANT_DELETE__",
-                if spec.tenant {
-                    "    let doomed = match crate::tenant::scope(&current) {\n        Some(t) => doomed.filter(Column::TenantId.eq(t)),\n        None => doomed,\n    };\n".into()
-                } else {
-                    String::new()
-                },
-            ),
-            (
-                "__TENANT_MIGRATE__",
-                if spec.tenant {
-                    format!("        super::add_tenant_column(db, \"{}\").await?;\n", spec.table())
-                } else {
-                    String::new()
-                },
-            ),
-            ("__UPDATE_SETS__", update_sets),
+            ("__CURRENT__", current),
             ("__ID__", id.into()),
-            ("__ID_INTO__", if spec.id_kind == IdKind::Int { ".into()".into() } else { String::new() }),
+            ("__ID_INTO__", id_into),
             ("__NAME__", name.clone()),
-            (
-                "__DB__",
-                match spec.alias() {
-                    Some(alias) => format!("state.db_for({})", rs(alias)),
-                    None => "&state.db".into(),
-                },
-            ),
-            (
-                "__DATABASE_FN__",
-                match spec.alias() {
-                    Some(alias) => format!(
-                        "\n    fn database(&self) -> Option<&'static str> {{\n        Some({})\n    }}\n",
-                        rs(alias)
-                    ),
-                    None => String::new(),
-                },
-            ),
+            ("__DB__", db_expr),
         ],
+    );
+    let api = fill(
+        &t.api,
+        &[("__TITLE_DOC__", title_doc), ("__NAME__", name.clone()), ("__ID__", id.into())],
     );
 
     let mut files = vec![
         GeneratedFile { path: format!("server/src/plugins/{name}/mod.rs"), content: module },
+        GeneratedFile { path: format!("server/src/plugins/{name}/api.rs"), content: api },
+        GeneratedFile { path: format!("server/src/plugins/{name}/dto.rs"), content: dto },
+        GeneratedFile { path: format!("server/src/plugins/{name}/service.rs"), content: service },
         GeneratedFile { path: format!("server/src/plugins/{name}/entity.rs"), content: entity },
         GeneratedFile {
             path: format!("web/src/pages/plugins/{name}/index.tsx"),
@@ -861,5 +892,31 @@ mod template_tests {
     fn placeholders_are_found_once_each() {
         assert_eq!(placeholders("a __X__ b __LONG_NAME__ __X__ __dirname ____"), ["__X__", "__LONG_NAME__"]);
         assert!(placeholders(ENTITY).contains(&"__ENTITY_FIELDS__".to_owned()));
+    }
+
+    #[test]
+    fn split_plugin_templates_emit_api_dto_service() {
+        let spec: Spec = serde_json::from_value(serde_json::json!({
+            "name": "widget", "title": "Widgets", "tenant": true,
+            "fields": [{"name": "title", "title": "Title", "kind": "string", "required": true}]
+        }))
+        .unwrap();
+        let paths: Vec<_> = render_with(&spec, &Templates::builtin()).into_iter().map(|f| f.path).collect();
+        for path in [
+            "server/src/plugins/widget/mod.rs",
+            "server/src/plugins/widget/api.rs",
+            "server/src/plugins/widget/dto.rs",
+            "server/src/plugins/widget/service.rs",
+            "server/src/plugins/widget/entity.rs",
+            "web/src/pages/plugins/widget/index.tsx",
+        ] {
+            assert!(paths.contains(&path.to_owned()), "missing {path}");
+        }
+        let service = render_with(&spec, &Templates::builtin())
+            .into_iter()
+            .find(|f| f.path.ends_with("service.rs"))
+            .unwrap();
+        assert!(service.content.contains("tenant::scope"));
+        assert!(service.content.contains("tenant::for_new"));
     }
 }

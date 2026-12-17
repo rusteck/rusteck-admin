@@ -9,6 +9,7 @@ mod common;
 mod export_templates;
 mod files;
 mod forms;
+mod health;
 mod jobs;
 mod logs;
 mod permissions;

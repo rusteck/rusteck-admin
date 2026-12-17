@@ -10,6 +10,7 @@ pub mod bundle;
 pub mod chunked;
 pub mod codegen;
 pub mod dashboard;
+pub mod departments;
 pub mod dicts;
 pub mod error_logs;
 pub mod export_templates;
@@ -17,6 +18,7 @@ pub mod exports;
 pub mod file_categories;
 pub mod files;
 pub mod forms;
+pub mod health;
 pub mod jobs;
 pub mod login_logs;
 pub mod logs;
@@ -25,6 +27,7 @@ pub mod menus;
 pub mod notifications;
 pub mod params;
 pub mod plugins;
+pub mod positions;
 pub mod queue;
 pub mod recover;
 pub mod roles;
@@ -75,7 +78,8 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
     let public = auth::public_routes()
         .merge(params::public_routes())
         .merge(setup::public_routes())
-        .merge(recover::public_routes());
+        .merge(recover::public_routes())
+        .merge(health::public_routes());
 
     let mut session = OpenApiRouter::new().merge(auth::session_routes());
     let mut plugin_routes = OpenApiRouter::new();
@@ -98,6 +102,8 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
 
     let protected = OpenApiRouter::new()
         .merge(users::routes())
+        .merge(departments::routes())
+        .merge(positions::routes())
         .merge(roles::routes())
         .merge(menus::routes())
         .merge(apis::routes())

@@ -33,7 +33,7 @@ fn templates(state: &AppState) -> codegen::Templates {
 
 #[derive(Serialize, ToSchema)]
 pub struct TemplateInfo {
-    /// `entity.rs.tpl`, `mod.rs.tpl` or `page.tsx.tpl`.
+    /// Built-in templates under `server/src/codegen/templates/` (e.g. `mod.rs.tpl`, `service.rs.tpl`).
     pub name: String,
     pub builtin: String,
     /// The checkout's override, if any.

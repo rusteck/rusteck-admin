@@ -1,6 +1,6 @@
 import { getT } from '@/i18n'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/lib/api'
+import { ApiError, api } from '@/lib/api'
 import type { Me, MenuNode } from '@/lib/types'
 import { useAuth } from '@/stores/auth'
 
@@ -47,6 +47,15 @@ export function formatTime(iso: string) {
 }
 
 export function errorMessage(e: unknown) {
+  if (e instanceof ApiError && e.fields?.length) {
+    const t = getT()
+    return e.fields
+      .map((f) => {
+        const text = t.serverErrors[f.message] ?? f.message
+        return `${f.field}: ${text}`
+      })
+      .join('\n')
+  }
   const msg = e instanceof Error ? e.message : String(e)
   return getT().serverErrors[msg] ?? msg
 }

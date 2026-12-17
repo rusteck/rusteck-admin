@@ -120,6 +120,7 @@ pub struct Push {
     user_id: Option<i64>,
     delay: Duration,
     sensitive: bool,
+    priority: i32,
 }
 
 impl Push {
@@ -130,6 +131,7 @@ impl Push {
             user_id: None,
             delay: Duration::ZERO,
             sensitive: false,
+            priority: 0,
         }
     }
 
@@ -149,6 +151,12 @@ impl Push {
         self
     }
 
+    /// Higher runs first among jobs that are due.
+    pub fn priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        self
+    }
+
     /// Adds the job on `db`, which may be a transaction: the job then exists only if it commits.
     /// Workers find it at their next poll; call [`Queue::wake`] after the commit to save the wait.
     pub async fn insert(self, state: &AppState, db: &impl ConnectionTrait) -> anyhow::Result<i64> {
@@ -161,6 +169,7 @@ impl Push {
             status: Set(PENDING.into()),
             attempts: Set(0),
             max_attempts: Set(task.max_attempts),
+            priority: Set(self.priority),
             // MySQL rounds to whole seconds, possibly up: that would hold the job back.
             run_at: Set((now + self.delay).trunc_subsecs(0).into()),
             user_id: Set(self.user_id),
@@ -201,6 +210,7 @@ async fn claim(state: &AppState) -> Result<Option<queue_job::Model>, DbErr> {
                 .add(queue_job::Column::Status.eq(PENDING).and(queue_job::Column::RunAt.lte(utc(now))))
                 .add(queue_job::Column::Status.eq(RUNNING).and(queue_job::Column::LeaseUntil.lt(utc(now)))),
         )
+        .order_by_desc(queue_job::Column::Priority)
         .order_by_asc(queue_job::Column::RunAt)
         .order_by_asc(queue_job::Column::Id)
         .limit(10)

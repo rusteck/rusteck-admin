@@ -177,8 +177,8 @@ function PermissionEditor({
           </TabsList>
           <TabsContent value="data" className="grid gap-3">
             <p className="text-sm text-muted-foreground">{t.roles.dataHint}</p>
-            <div role="radiogroup" aria-label={t.roles.dataScope} className="grid gap-2 sm:grid-cols-3">
-              {(['all', 'roles', 'self'] as const).map((s) => (
+            <div role="radiogroup" aria-label={t.roles.dataScope} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {(['all', 'roles', 'self', 'dept', 'dept_and_below'] as const).map((s) => (
                 <button
                   key={s}
                   type="button"

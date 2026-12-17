@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus } from 'lucide-react'
+import { Download, Pencil, Plus, Skull } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { ConfirmButton, Field, PageHeader, useForm } from '@/components/common'
@@ -8,6 +8,17 @@ import { SearchInput } from '@/components/search-input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -150,6 +161,48 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
   )
 }
 
+function DestroyTenantButton({ tenant, onDone }: { tenant: Tenant; onDone: () => void }) {
+  const t = useT()
+  const s = t.tenants
+  const [open, setOpen] = useState(false)
+  const [confirm, setConfirm] = useState('')
+  const destroy = useMutation({
+    mutationFn: () => api.post(`/tenants/${tenant.id}/destroy`, { confirm: confirm.trim() }),
+    onSuccess: () => {
+      toast.success(t.common.deleted)
+      setOpen(false)
+      setConfirm('')
+      onDone()
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  })
+  const ok = confirm.trim() === tenant.name
+  return (
+    <AlertDialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) setConfirm('') }}>
+      <AlertDialogTrigger
+        render={<Button variant="ghost" size="icon-sm" title={s.destroy} aria-label={s.destroy} className="text-destructive" disabled={tenant.id === 0} />}
+      >
+        <Skull />
+      </AlertDialogTrigger>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{fmt(s.destroyConfirm, { name: tenant.name })}</AlertDialogTitle>
+          <AlertDialogDescription>{s.destroyHint}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <Field label={s.destroyTypeName} htmlFor={`destroy-${tenant.id}`}>
+          <Input id={`destroy-${tenant.id}`} value={confirm} autoComplete="off" onChange={(e) => setConfirm(e.target.value)} />
+        </Field>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t.common.cancel}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={!ok || destroy.isPending} onClick={() => destroy.mutate()}>
+            {s.destroy}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
 export default function TenantsPage() {
   const t = useT()
   const s = t.tenants
@@ -163,6 +216,14 @@ export default function TenantsPage() {
     queryFn: () => api.get<Page<Tenant>>('/tenants', { page: paging.page, page_size: paging.pageSize, keyword }),
     placeholderData: keepPreviousData,
   })
+  const exportTenant = async (id: number) => {
+    try {
+      await api.download(`/tenants/${id}/export`)
+      toast.success(s.exported)
+    } catch (e) {
+      toast.error(errorMessage(e))
+    }
+  }
   const remove = useMutation({
     mutationFn: (id: number) => api.del(`/tenants/${id}`),
     onSuccess: () => {
@@ -200,11 +261,17 @@ export default function TenantsPage() {
       id: 'actions',
       header: t.common.actions,
       fixed: true,
-      className: 'w-24 text-right',
+      className: 'w-36 text-right',
       cell: (x) => (
         <div className="flex justify-end">
+          {can('system:tenant:export') && x.id !== 0 && (
+            <Button variant="ghost" size="icon-sm" title={s.export} aria-label={s.export} onClick={() => exportTenant(x.id)}><Download /></Button>
+          )}
           {can('system:tenant:edit') && (
             <Button variant="ghost" size="icon-sm" title={t.common.edit} aria-label={t.common.edit} onClick={() => setEditing({ tenant: x })}><Pencil /></Button>
+          )}
+          {can('system:tenant:destroy') && x.id !== 0 && (
+            <DestroyTenantButton tenant={x} onDone={() => queryClient.invalidateQueries({ queryKey: ['tenants'] })} />
           )}
           {can('system:tenant:delete') && (
             <ConfirmButton title={fmt(s.deleteConfirm, { name: x.name })} description={s.deleteHint} disabled={x.users > 0} onConfirm={() => remove.mutate(x.id)} />
