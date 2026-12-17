@@ -6,7 +6,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0] — 2026-12-17
 
-First public scaffold release: a Rust + React admin in the spirit of gin-vue-admin.
+First public scaffold release: an integrated Rust + React admin for teams that need a complete back-office base.
 
 ### Added
 
