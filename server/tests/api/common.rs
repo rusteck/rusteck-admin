@@ -11,15 +11,19 @@ use sea_orm::Database;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-/// Quiet defaults for API tests: no queue workers, so parallel suites do not exhaust
-/// Postgres/MySQL when runtimes are torn down while workers still hold pool slots.
+/// Quiet defaults for API tests: no queue workers, setup already completed so login works.
 pub fn test_settings() -> Settings {
-    Settings { queue_workers: 0, ..Settings::default() }
+    Settings { queue_workers: 0, complete_setup: true, ..Settings::default() }
 }
 
 /// Same as [`test_settings`], but with background workers (exports, mailed password resets, …).
 pub fn test_settings_with_queue() -> Settings {
-    Settings { queue_workers: 2, ..Settings::default() }
+    Settings { queue_workers: 2, complete_setup: true, ..Settings::default() }
+}
+
+/// First-run wizard still pending (login must be refused).
+pub fn test_settings_pending_setup() -> Settings {
+    Settings { queue_workers: 0, complete_setup: false, ..Settings::default() }
 }
 
 /// In-memory SQLite, or a fresh database on the server `TEST_DATABASE_URL` points at

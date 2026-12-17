@@ -36,8 +36,8 @@ services:
       - "8080:8080"
     environment:
       DEMO_MODE: "true"
-      # Demo only — generate a real secret for any shared/public host.
-      JWT_SECRET: "demo-only-change-me-in-real-deploys"
+      # Leave JWT_SECRET unset: the server picks a random secret per start (forges are useless).
+      # For any shared host, set a long random value: openssl rand -hex 32
     volumes:
       - rusteck-data:/data
     healthcheck:

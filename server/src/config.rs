@@ -26,6 +26,32 @@ fn random_secret() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Placeholders that have appeared in docs, `.env.example`, or the demo Compose file.
+const INSECURE_JWT_SECRETS: &[&str] = &[
+    "change-me",
+    "demo-only-change-me-in-real-deploys",
+    "secret",
+    "jwt-secret",
+    "jwt_secret",
+    "your-secret",
+    "your-secret-here",
+    "changeme",
+];
+
+/// Reject empty, short, or known-public secrets so a copied `.env.example` cannot ship.
+pub fn validate_jwt_secret(secret: &str) -> Result<(), String> {
+    let s = secret.trim();
+    if s.len() < 16 {
+        return Err("JWT_SECRET must be at least 16 characters (use: openssl rand -hex 32)".into());
+    }
+    if INSECURE_JWT_SECRETS.iter().any(|b| s.eq_ignore_ascii_case(b)) {
+        return Err(format!(
+            "JWT_SECRET {s:?} is a known insecure placeholder; set a long random value (openssl rand -hex 32)"
+        ));
+    }
+    Ok(())
+}
+
 fn parse<T: std::str::FromStr>(key: &str) -> Option<T> {
     env::var(key).ok().and_then(|v| v.trim().parse().ok())
 }
@@ -49,10 +75,19 @@ fn security_from_env() -> crate::security::Security {
 impl Config {
     pub fn from_env() -> Self {
         let _ = dotenvy::dotenv();
-        let jwt_secret = env::var("JWT_SECRET").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| {
-            tracing::warn!("JWT_SECRET is not set; using a random secret, so sessions end when the server restarts");
-            random_secret()
-        });
+        let jwt_secret = match env::var("JWT_SECRET").ok().filter(|s| !s.trim().is_empty()) {
+            Some(secret) => match validate_jwt_secret(&secret) {
+                Ok(()) => secret,
+                Err(msg) => {
+                    eprintln!("{msg}");
+                    std::process::exit(2);
+                }
+            },
+            None => {
+                tracing::warn!("JWT_SECRET is not set; using a random secret, so sessions end when the server restarts");
+                random_secret()
+            }
+        };
         let database_file: std::path::PathBuf =
             var("DATABASE_FILE").unwrap_or_else(|| "data/database.url".into()).into();
         Self {
@@ -97,6 +132,7 @@ impl Config {
                         .filter(|s| !s.trim().is_empty())
                         .unwrap_or_else(|| random_secret()[..32].to_owned()),
                 ),
+                complete_setup: false,
             },
         }
     }
@@ -168,4 +204,17 @@ fn mailer_from_env() -> anyhow::Result<Option<std::sync::Arc<crate::mail::Mailer
         security,
     };
     Ok(Some(std::sync::Arc::new(crate::mail::Mailer::smtp(&config)?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_jwt_secret;
+
+    #[test]
+    fn rejects_known_and_short_secrets() {
+        for bad in ["change-me", "demo-only-change-me-in-real-deploys", "secret", "short", ""] {
+            assert!(validate_jwt_secret(bad).is_err(), "{bad:?}");
+        }
+        assert!(validate_jwt_secret("openssl-rand-hex-32-ok!!").is_ok());
+    }
 }
