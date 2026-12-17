@@ -42,13 +42,25 @@ async fn dashboard_activity_counts_today() {
         Some(json!({"username": "zed", "password": "123456", "nickname": ""})),
     )
     .await;
-    logs_written().await;
-    let (status, body) = call(&app, Method::GET, "/api/dashboard/activity?days=7", Some(&admin), None).await;
-    assert_eq!(status, StatusCode::OK);
+    // Operation logs are async; MySQL CI can lag behind a single 300ms wait.
+    let body = {
+        let mut last = Value::Null;
+        for _ in 0..20 {
+            logs_written().await;
+            let (status, body) = call(&app, Method::GET, "/api/dashboard/activity?days=7", Some(&admin), None).await;
+            assert_eq!(status, StatusCode::OK);
+            last = body;
+            let today = &last["data"]["days"].as_array().unwrap()[6];
+            if today["success"] == 1 && today["error"] == 1 {
+                break;
+            }
+        }
+        last
+    };
     let days = body["data"]["days"].as_array().unwrap();
     assert_eq!(days.len(), 7);
     let today = &days[6];
-    assert_eq!((today["success"].as_u64(), today["error"].as_u64()), (Some(1), Some(1)));
+    assert_eq!((today["success"].as_u64(), today["error"].as_u64()), (Some(1), Some(1)), "{body}");
     assert_eq!(body["data"]["recent"].as_array().unwrap().len(), 2);
 }
 
