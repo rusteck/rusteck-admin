@@ -17,12 +17,7 @@ use crate::{
 };
 
 fn home_path(req: &RoleReq) -> Result<String, AppError> {
-    let path = req
-        .home_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .unwrap_or("/dashboard");
+    let path = req.home_path.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("/dashboard");
     if !path.starts_with('/') || path.starts_with("//") {
         return Err(AppError::bad_request("home page must be an app path such as /dashboard"));
     }
@@ -31,10 +26,7 @@ fn home_path(req: &RoleReq) -> Result<String, AppError> {
 
 /// A role the caller may manage: one of their tenant's (any, for the platform).
 pub async fn find_role(state: &AppState, current: &CurrentUser, id: i64) -> Result<role::Model, AppError> {
-    let r = role::Entity::find_by_id(id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| AppError::not_found("role"))?;
+    let r = role::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("role"))?;
     tenant::ensure_own(current, r.tenant_id, "role")?;
     Ok(r)
 }
@@ -47,8 +39,7 @@ pub async fn list(state: &AppState, current: &CurrentUser) -> Result<Vec<RoleVo>
     let roles = query.all(&state.db).await?;
     let mut list = Vec::with_capacity(roles.len());
     for r in roles {
-        let user_count =
-            user_role::Entity::find().filter(user_role::Column::RoleId.eq(r.id)).count(&state.db).await?;
+        let user_count = user_role::Entity::find().filter(user_role::Column::RoleId.eq(r.id)).count(&state.db).await?;
         list.push(RoleVo {
             id: r.id,
             name: r.name,
@@ -197,8 +188,7 @@ pub async fn set_apis(state: &AppState, current: &CurrentUser, id: i64, mut ids:
     ids.sort_unstable();
     ids.dedup();
     if !ids.is_empty()
-        && api::Entity::find().filter(api::Column::Id.is_in(ids.clone())).count(&state.db).await? as usize
-            != ids.len()
+        && api::Entity::find().filter(api::Column::Id.is_in(ids.clone())).count(&state.db).await? as usize != ids.len()
     {
         return Err(AppError::bad_request("unknown api id"));
     }
@@ -240,9 +230,7 @@ pub async fn set_data_scope(
 ) -> Result<(), AppError> {
     let r = find_role(state, current, id).await?;
     if !datascope::SCOPES.contains(&body.scope.as_str()) {
-        return Err(AppError::bad_request(
-            "scope must be all, roles, self, dept or dept_and_below",
-        ));
+        return Err(AppError::bad_request("scope must be all, roles, self, dept or dept_and_below"));
     }
     let mut ids = if body.scope == datascope::ROLES { body.role_ids } else { Vec::new() };
     ids.sort_unstable();

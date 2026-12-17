@@ -99,7 +99,7 @@ function DeptDialog({
             <Input id="d-name" value={form.value.name} onChange={(e) => form.set('name', e.target.value)} required />
           </Field>
           <Field label={t.departments.parent}>
-            <Select items={parents} value={form.value.parent_id} onValueChange={(v) => form.set('parent_id', v)}>
+            <Select items={parents} value={form.value.parent_id} onValueChange={(v) => form.set('parent_id', v ?? '')}>
               <SelectTrigger className="w-full"><SelectValue placeholder={t.departments.topLevel} /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="">{t.departments.topLevel}</SelectItem>
@@ -210,10 +210,8 @@ export default function DepartmentsPage() {
                         )}
                         {can('system:department:delete') && (
                           <ConfirmButton
-                            variant="ghost"
-                            size="icon"
-                            title={t.common.delete}
-                            message={fmt(t.departments.deleteConfirm, { name: node.name })}
+                            title={fmt(t.departments.deleteConfirm, { name: node.name })}
+                            description={t.common.cannotUndo}
                             onConfirm={() => remove.mutate(node.id)}
                           />
                         )}

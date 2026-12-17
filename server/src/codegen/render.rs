@@ -453,10 +453,9 @@ pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
         None => "&state.db".into(),
     };
     let database_fn = match spec.alias() {
-        Some(alias) => format!(
-            "\n    fn database(&self) -> Option<&'static str> {{\n        Some({})\n    }}\n",
-            rs(alias)
-        ),
+        Some(alias) => {
+            format!("\n    fn database(&self) -> Option<&'static str> {{\n        Some({})\n    }}\n", rs(alias))
+        }
         None => String::new(),
     };
     let tenant_migrate = if spec.tenant {
@@ -464,21 +463,15 @@ pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
     } else {
         String::new()
     };
-    let query_mut = if searchable.is_empty() && filters.is_empty() && !spec.tenant {
-        "let ".into()
-    } else {
-        "let mut ".into()
-    };
+    let query_mut =
+        if searchable.is_empty() && filters.is_empty() && !spec.tenant { "let ".into() } else { "let mut ".into() };
     let tenant_filter = if spec.tenant {
         "    if let Some(t) = tenant_scope {\n        query = query.filter(Column::TenantId.eq(t));\n    }\n".into()
     } else {
         "    let _ = tenant_scope;\n".into()
     };
-    let tenant_set = if spec.tenant {
-        "        tenant_id: Set(tenant::for_new(current, None)),\n".into()
-    } else {
-        String::new()
-    };
+    let tenant_set =
+        if spec.tenant { "        tenant_id: Set(tenant::for_new(current, None)),\n".into() } else { String::new() };
     let tenant_check = if spec.tenant {
         "    tenant::ensure_own(current, found.tenant_id, \"record\")?;\n".into()
     } else {
@@ -541,10 +534,7 @@ pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
             ("__DB__", db_expr),
         ],
     );
-    let api = fill(
-        &t.api,
-        &[("__TITLE_DOC__", title_doc), ("__NAME__", name.clone()), ("__ID__", id.into())],
-    );
+    let api = fill(&t.api, &[("__TITLE_DOC__", title_doc), ("__NAME__", name.clone()), ("__ID__", id.into())]);
 
     let mut files = vec![
         GeneratedFile { path: format!("server/src/plugins/{name}/mod.rs"), content: module },
@@ -912,10 +902,8 @@ mod template_tests {
         ] {
             assert!(paths.contains(&path.to_owned()), "missing {path}");
         }
-        let service = render_with(&spec, &Templates::builtin())
-            .into_iter()
-            .find(|f| f.path.ends_with("service.rs"))
-            .unwrap();
+        let service =
+            render_with(&spec, &Templates::builtin()).into_iter().find(|f| f.path.ends_with("service.rs")).unwrap();
         assert!(service.content.contains("tenant::scope"));
         assert!(service.content.contains("tenant::for_new"));
     }

@@ -20,8 +20,8 @@ use crate::{
     auth::hash_password,
     datascope,
     entity::{
-        api, export, file, form, form_submission, menu, notification, role, role_api, role_data_role, role_menu, tenant,
-        user, user_role,
+        api, export, file, form, form_submission, menu, notification, role, role_api, role_data_role, role_menu,
+        tenant, user, user_role,
     },
     error::{ApiResult, AppError, ok, ok_empty},
     state::AppState,
@@ -401,13 +401,11 @@ async fn load_export(state: &AppState, id: i64) -> Result<TenantExportBundle, Ap
     } else {
         user_role::Entity::find().filter(user_role::Column::UserId.is_in(user_ids.clone())).all(&state.db).await?
     };
-    let roles_by_user: std::collections::HashMap<i64, Vec<i64>> = user_roles.into_iter().fold(
-        std::collections::HashMap::new(),
-        |mut map, ur| {
+    let roles_by_user: std::collections::HashMap<i64, Vec<i64>> =
+        user_roles.into_iter().fold(std::collections::HashMap::new(), |mut map, ur| {
             map.entry(ur.user_id).or_default().push(ur.role_id);
             map
-        },
-    );
+        });
     let mut exported_roles = Vec::new();
     for r in roles {
         let menu_ids = role_menu::Entity::find()

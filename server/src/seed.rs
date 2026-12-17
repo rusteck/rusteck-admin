@@ -250,11 +250,7 @@ const ORG_STRUCTURE_PAGES: &[Page] = &[
         Some("system/positions"),
         "Briefcase",
         3,
-        &[
-            ("Create", "system:position:create"),
-            ("Edit", "system:position:edit"),
-            ("Delete", "system:position:delete"),
-        ],
+        &[("Create", "system:position:create"), ("Edit", "system:position:edit"), ("Delete", "system:position:delete")],
     ),
 ];
 
@@ -547,8 +543,13 @@ async fn grant_menus_to_admin(txn: &DatabaseTransaction, pages: &[Page]) -> anyh
         let buttons = menu::Entity::find().filter(menu::Column::ParentId.eq(page.id)).all(txn).await?;
         menu_ids.extend(buttons.iter().map(|b| b.id));
     }
-    let has: HashSet<i64> =
-        role_menu::Entity::find().filter(role_menu::Column::RoleId.eq(admin.id)).all(txn).await?.into_iter().map(|r| r.menu_id).collect();
+    let has: HashSet<i64> = role_menu::Entity::find()
+        .filter(role_menu::Column::RoleId.eq(admin.id))
+        .all(txn)
+        .await?
+        .into_iter()
+        .map(|r| r.menu_id)
+        .collect();
     let grants: Vec<role_menu::ActiveModel> = menu_ids
         .difference(&has)
         .map(|&menu_id| role_menu::ActiveModel { role_id: Set(admin.id), menu_id: Set(menu_id) })
@@ -745,10 +746,7 @@ type Inherit = ((&'static str, &'static str), (&'static str, &'static str));
 const GRANT_STEPS: &[(&str, &[Inherit])] = &[
     (
         "grant:org_picklists",
-        &[
-            (("GET", "/api/departments"), ("GET", "/api/users")),
-            (("GET", "/api/positions"), ("GET", "/api/users")),
-        ],
+        &[(("GET", "/api/departments"), ("GET", "/api/users")), (("GET", "/api/positions"), ("GET", "/api/users"))],
     ),
     (
         "grant:file_categories",

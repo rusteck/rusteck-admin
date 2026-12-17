@@ -9,9 +9,7 @@ use sea_orm::{
 };
 use serde_json::{Map, Value};
 
-use super::dto::{
-    Choice, Field, FieldKind, FormReq, FormVo, OpenForm, Schema, SubmissionVo,
-};
+use super::dto::{Choice, Field, FieldKind, FormReq, FormVo, OpenForm, Schema, SubmissionVo};
 use crate::{
     api::{IdsBody, PageData, PageQuery},
     entity::{dict, dict_item, form, form_submission, user},
@@ -232,11 +230,7 @@ fn display(f: &Field, v: &Value, dict_labels: &HashMap<(String, String), String>
     }
 }
 
-pub async fn list(
-    state: &AppState,
-    current: &CurrentUser,
-    q: &PageQuery,
-) -> Result<PageData<FormVo>, AppError> {
+pub async fn list(state: &AppState, current: &CurrentUser, q: &PageQuery) -> Result<PageData<FormVo>, AppError> {
     let (page, page_size) = q.bounds();
     let mut query = form::Entity::find().order_by_desc(form::Column::Id);
     if let Some(t) = tenant::scope(current) {
