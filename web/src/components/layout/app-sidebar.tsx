@@ -86,11 +86,11 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" render={<Link to="/" />}>
-              <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Hexagon className="size-4" />
+              <div className="flex aspect-square size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+                <Hexagon className="size-5" />
               </div>
-              <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-semibold">{site.name}</span>
+              <div className="grid flex-1 gap-0.5 text-left leading-tight">
+                <span className="truncate text-lg font-bold">{site.name}</span>
                 <span className="truncate text-xs text-muted-foreground">{t.auth.title}</span>
               </div>
             </SidebarMenuButton>
