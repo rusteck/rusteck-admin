@@ -49,10 +49,7 @@ async fn request_id_header_on_response() {
         .body(Body::empty())
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(
-        res.headers().get("x-request-id").and_then(|v| v.to_str().ok()),
-        Some("trace-abc")
-    );
+    assert_eq!(res.headers().get("x-request-id").and_then(|v| v.to_str().ok()), Some("trace-abc"));
 }
 
 #[tokio::test]

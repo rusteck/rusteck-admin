@@ -319,7 +319,8 @@ async fn dept_tree_data_scope_limits_users() {
     let list = api_id(&app, &admin, "GET", "/api/users").await;
     call(&app, Method::PUT, &format!("/api/roles/{user_role}/apis"), Some(&admin), Some(json!({"ids": [list]}))).await;
 
-    let dept_body = |name: &str, parent: Option<i64>| json!({"name": name, "parent_id": parent, "sort": 0, "enabled": true});
+    let dept_body =
+        |name: &str, parent: Option<i64>| json!({"name": name, "parent_id": parent, "sort": 0, "enabled": true});
     let (status, hq) = call(&app, Method::POST, "/api/departments", Some(&admin), Some(dept_body("HQ", None))).await;
     assert_eq!(status, StatusCode::OK, "{hq}");
     let hq_id = hq["data"].as_i64().unwrap();
@@ -327,19 +328,12 @@ async fn dept_tree_data_scope_limits_users() {
         call(&app, Method::POST, "/api/departments", Some(&admin), Some(dept_body("Engineering", Some(hq_id)))).await;
     let eng_id = eng["data"].as_i64().unwrap();
 
-    let user_body = |username: &str, dept: i64| {
-        json!({"username": username, "password": "123456", "nickname": username, "dept_id": dept, "role_ids": []})
-    };
+    let user_body = |username: &str, dept: i64| json!({"username": username, "password": "123456", "nickname": username, "dept_id": dept, "role_ids": []});
     call(&app, Method::POST, "/api/users", Some(&admin), Some(user_body("hq_mgr", hq_id))).await;
     call(&app, Method::POST, "/api/users", Some(&admin), Some(user_body("eng_staff", eng_id))).await;
 
     let (_, all) = call(&app, Method::GET, "/api/users", Some(&admin), None).await;
-    let demo_id = all["data"]["list"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|u| u["username"] == "demo")
-        .unwrap()["id"]
+    let demo_id = all["data"]["list"].as_array().unwrap().iter().find(|u| u["username"] == "demo").unwrap()["id"]
         .as_i64()
         .unwrap();
     let user_role_id = user_role.as_i64().unwrap();
@@ -369,7 +363,9 @@ async fn dept_tree_data_scope_limits_users() {
     )
     .await;
     let (_, all2) = call(&app, Method::GET, "/api/users", Some(&admin), None).await;
-    let hq_mgr_id = all2["data"]["list"].as_array().unwrap().iter().find(|u| u["username"] == "hq_mgr").unwrap()["id"].as_i64().unwrap();
+    let hq_mgr_id = all2["data"]["list"].as_array().unwrap().iter().find(|u| u["username"] == "hq_mgr").unwrap()["id"]
+        .as_i64()
+        .unwrap();
     let hq_update = json!({"nickname": "HQ Mgr", "email": null, "phone": null, "enabled": true, "role_ids": [user_role_id], "dept_id": hq_id, "position_id": null});
     call(&app, Method::PUT, &format!("/api/users/{hq_mgr_id}"), Some(&admin), Some(hq_update)).await;
     let hq_mgr = login(&app, "hq_mgr").await;
