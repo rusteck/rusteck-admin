@@ -20,7 +20,8 @@ We aim to acknowledge within a few days and coordinate a fix before disclosure.
 
 ## Hardening checklist (operators)
 
-- Set a long random `JWT_SECRET`
+- Set a long random `JWT_SECRET` (`openssl rand -hex 32`). Known placeholders (`change-me`, …) are **refused at startup**
+- Finish the first-run wizard before exposing the port: login and API auth stay closed while setup is pending
 - Use PostgreSQL (or MySQL) in production, not the demo SQLite volume alone if you need durability/HA
 - Leave `CODEGEN_ROOT` unset outside developer machines
 - Put the app behind TLS; restrict who can reach `/swagger-ui` and `/api/metrics` if needed

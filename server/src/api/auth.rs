@@ -108,6 +108,12 @@ async fn check_login(
     found: Option<user::Model>,
     failures: u32,
 ) -> Result<LoginResp, AppError> {
+    // Default admin/demo passwords exist before the wizard runs; never let them sign in yet.
+    if state.setup_required().await? {
+        return Err(AppError::Forbidden(
+            "finish the first-run setup before signing in (see /setup and the server log for the token)".into(),
+        ));
+    }
     let sec = state.security();
     if sec.max_login_failures > 0 && failures >= sec.max_login_failures {
         return Err(AppError::TooManyRequests(format!(
