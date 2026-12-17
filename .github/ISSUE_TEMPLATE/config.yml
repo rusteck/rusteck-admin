@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security report
+    url: https://github.com/rusteck/rusteck-admin/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately — see SECURITY.md
+  - name: Discussions / questions
+    url: https://github.com/rusteck/rusteck-admin/discussions
+    about: General questions and ideas (if Discussions are enabled)

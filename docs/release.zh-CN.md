@@ -1,0 +1,42 @@
+# 开源发布清单（v0.1）
+
+面向「给别人用」的发布检查，而不是再堆功能。
+
+## 发布前
+
+- [ ] CI 全绿（`main` / PR）
+- [ ] `CHANGELOG.md` 写好本版要点
+- [ ] `README` / `README.zh-CN` 快速开始可复制即跑
+- [ ] Docker：`docker build -t rusteck-admin .` 后 `docker run` 能进初始化向导
+- [ ] Compose demo：`docker compose --profile demo up --build`（如已配置）
+- [ ] 默认安全：生产说明强调 `JWT_SECRET`；`CODEGEN_ROOT` 仅开发
+- [ ] `CONTRIBUTING` / `SECURITY` / Issue · PR 模板齐全
+- [ ] 截图与演示账号说明不过期（`admin` / `demo` 或向导）
+
+## 打标签
+
+```bash
+git checkout main
+git pull
+# 确认版本号：server/Cargo.toml、web/package.json、CHANGELOG
+git tag -a v0.1.0 -m "v0.1.0"
+git push origin v0.1.0
+```
+
+在 GitHub 用该 tag 建 Release，粘贴 `CHANGELOG` 对应章节。
+
+## 发布后
+
+- [ ]（可选）挂演示站：`DEMO_MODE=true`，定期清库
+- [ ] Discussions / 文档站点（若有）
+- [ ] 用 `scripts/bench.sh` 在发布机跑一轮，结果记入 `docs/benchmark.md` 或 Issue
+
+## 演示站建议环境变量
+
+```bash
+DEMO_MODE=true
+JWT_SECRET=<长随机>
+DATABASE_URL=postgres://…
+SETUP_TOKEN=<仅运维可知，或初始化完成后不再需要>
+# 不要设置 CODEGEN_ROOT
+```

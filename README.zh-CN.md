@@ -2,8 +2,34 @@
 
 [English](README.md) | 简体中文
 
-参考 [gin-vue-admin](https://github.com/flipped-aurora/gin-vue-admin) 思路的后台管理脚手架：
-后端 **Rust（Axum + SeaORM）**，前端 **React + shadcn/ui**。
+面向开源的管理后台脚手架，思路参考 [gin-vue-admin](https://github.com/flipped-aurora/gin-vue-admin)：
+后端 **Rust（Axum + SeaORM）**，前端 **React + shadcn/ui**。适合 fork、用插件扩展、单二进制部署。
+
+[一分钟试用](#一分钟试用) · [参与贡献](CONTRIBUTING.zh-CN.md) · [Changelog](CHANGELOG.md) · [安全](SECURITY.md) · [5 分钟插件](docs/plugin-5min.zh-CN.md)
+
+### 为什么选 rusteck
+
+| | |
+|---|---|
+| **性能** | Tokio / Axum 异步栈，内存占用低，适合多租户密集部署 |
+| **部署简单** | 一个 release 二进制同时提供 API、前端和 Swagger |
+| **好扩展** | 编译期插件、代码生成（`dto` / `service` / `api`）、`modules/` 竖切 |
+| **后台能力全** | RBAC、数据权限、租户、队列、定时任务、媒体库、Excel、通知…… |
+
+### 一分钟试用
+
+```bash
+docker compose --profile demo up --build
+```
+
+打开 http://localhost:8080 → 完成初始化向导（令牌见 `docker compose logs admin`）。
+也可：`docker build -t rusteck-admin . && docker run --rm -p 8080:8080 -v rusteck-data:/data rusteck-admin`。
+
+健康检查：`GET /api/healthz` · 就绪：`GET /api/readyz` · 指标：`GET /api/metrics`。
+
+---
+
+## 功能
 
 - **RBAC**：用户 ↔ 角色 ↔ 菜单 / API，全部可在界面中管理。
 - **按路由的 API 权限**：每个受保护请求按「路由模板 + 方法」（如 `PUT /api/users/{id}`）校验调用者角色；
@@ -74,17 +100,22 @@
 
 ## 用 Docker 试用
 
+**Compose 演示**（构建并启动，SQLite 卷，`DEMO_MODE=true`）：
+
+```bash
+docker compose --profile demo up --build
+```
+
+**直接跑镜像**：
+
 ```bash
 docker build -t rusteck-admin .
+docker run --rm -p 8080:8080 -e JWT_SECRET=change-me -v rusteck-data:/data rusteck-admin
 ```
 
-```bash
-docker run --rm -p 8080:8080 -v rusteck-data:/data rusteck-admin
-```
-
-打开 http://localhost:8080 ，首次访问会进入初始化向导，需要填写服务启动时打印的初始化令牌（`docker logs <容器>`，
-含 `/setup?token=` 的那一行）。镜像默认使用 `/data` 卷里的 SQLite，不需要其他依赖。
-设置 `JWT_SECRET` 可让重启后登录状态不失效；设置 `DATABASE_URL` 可改用 PostgreSQL 或 MySQL。
+打开 http://localhost:8080 ，首次访问会进入初始化向导（令牌在容器日志里含 `/setup?token=` 的那一行）。
+对外演示务必换真实 `JWT_SECRET`；生产可设 `DATABASE_URL` 使用 PostgreSQL / MySQL。
+公开演示检查项见 [docs/release.zh-CN.md](docs/release.zh-CN.md)。
 
 ## 本地开发
 
@@ -199,8 +230,11 @@ cd server && TEST_DATABASE_URL=postgres://rusteck:rusteck@localhost:5432/postgre
 - [x] 组织架构（部门/岗位）、数据范围 `dept` / `dept_and_below`
 - [x] 字段级校验 422、`/api/healthz` `/api/readyz` `/api/metrics`、请求 ID
 - [x] 队列优先级、租户导出与销毁
+- [x] 开源配套：贡献指南、安全策略、Changelog、Issue/PR 模板、压测脚本、Compose demo
 
-欢迎贡献，提 PR 前请先跑通上面的检查。
+欢迎贡献，见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md)。提 PR 前请先跑通上面的检查。
+
+延迟冒烟： [docs/benchmark.md](docs/benchmark.md) / `./scripts/bench.sh`。
 
 ## 许可证
 
