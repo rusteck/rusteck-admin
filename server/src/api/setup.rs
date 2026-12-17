@@ -135,9 +135,10 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
         .col_expr(user::Column::TokenVersion, Expr::col(user::Column::TokenVersion).add(1))
         .exec(&txn)
         .await?;
-    let admin = user::Entity::find_by_id(admin.id).one(&txn).await?.ok_or_else(|| {
-        AppError::Conflict("the default admin account no longer exists".into())
-    })?;
+    let admin = user::Entity::find_by_id(admin.id)
+        .one(&txn)
+        .await?
+        .ok_or_else(|| AppError::Conflict("the default admin account no longer exists".into()))?;
     let mut am = admin.into_active_model();
     am.username = Set(username.to_owned());
     am.nickname =
