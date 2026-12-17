@@ -153,10 +153,8 @@ impl FormReq {
             && self.key.len() <= 64
             && self.key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !key_ok {
-            fields.push(FieldError {
-                field: "key".into(),
-                message: "key must be 1–64 letters, digits, - or _".into(),
-            });
+            fields
+                .push(FieldError { field: "key".into(), message: "key must be 1–64 letters, digits, - or _".into() });
         }
         if self.name.trim().is_empty() {
             fields.push(FieldError { field: "name".into(), message: "name is required".into() });
