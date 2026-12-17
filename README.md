@@ -22,6 +22,8 @@ The Rust ecosystem has long lacked a **well-integrated** admin scaffold — perm
 
 | Docs | Link |
 |------|------|
+| **Step-by-step usage** | [docs/getting-started.md](docs/getting-started.md) |
+| **Directory layout** | [docs/directory.md](docs/directory.md) |
 | 5‑minute plugin | [docs/plugin-5min.md](docs/plugin-5min.md) |
 | Full module tutorial | [docs/business-module.md](docs/business-module.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -30,23 +32,21 @@ The Rust ecosystem has long lacked a **well-integrated** admin scaffold — perm
 
 ## Try it in one minute
 
+> Full steps (Docker / local / production): **[getting-started.md](docs/getting-started.md)**.
+
 ```bash
+git clone https://github.com/rusteck/rusteck-admin.git
+cd rusteck-admin
 docker compose --profile demo up --build
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and finish the setup wizard (token in `docker compose logs admin`, the `/setup?token=` line).
-
-```bash
-# Or a plain image
-docker build -t rusteck-admin .
-docker run --rm -p 8080:8080 -e JWT_SECRET=change-me -v rusteck-data:/data rusteck-admin
-```
+1. Open [http://localhost:8080](http://localhost:8080)  
+2. `docker compose logs admin | grep setup` → copy the setup token  
+3. Finish the wizard and sign in  
 
 | Probe | URL |
 |------|------|
-| Liveness | `GET /api/healthz` |
-| Readiness | `GET /api/readyz` |
-| Metrics | `GET /api/metrics` |
+| health / ready / metrics | `/api/healthz` · `/api/readyz` · `/api/metrics` |
 | API docs | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > Use a real `JWT_SECRET` on any shared host; prefer PostgreSQL / MySQL in production.
@@ -87,39 +87,41 @@ Goal: **start building business modules immediately**, not re-assemble auth and 
 
 ## 3. Getting started
 
+Full guide: **[docs/getting-started.md](docs/getting-started.md)** (Docker / local / production).
+
 ### 3.1 Requirements
 
-- Rust (stable)
-- Node.js 24 + pnpm
-- Docker (PostgreSQL for local dev; Redis optional)
+- Rust (stable), Node.js 24 + pnpm  
+- Docker (PostgreSQL; Redis optional)
 
 ### 3.2 Local development
 
 ```bash
-docker compose up -d          # add --profile redis if needed
+# 1) database
+docker compose up -d
 
+# 2) API
 cd server && cp .env.example .env && cargo run
 
+# 3) UI (other terminal)
 cd web && pnpm install && pnpm dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173).
+4. Open [http://localhost:5173](http://localhost:5173)  
+5. Sign in (below); finish the setup wizard with the token from the server log if prompted  
 
 | Account | Password | Access |
 |---------|----------|--------|
 | `admin` | `123456` | Full |
 | `demo` | `123456` | Dashboard + profile |
 
-First boot creates tables and those accounts, then the **setup wizard** (needs `SETUP_TOKEN` from the server log). Change the default password promptly.
-
 ### 3.3 Production
 
 ```bash
 cd web && pnpm build
 cd ../server && cargo build --release
+STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
-
-Run `server/target/release/rusteck-server` with `STATIC_DIR=../web/dist`, a real `JWT_SECRET`, and `DATABASE_URL`.
 
 ## 4. Tech stack
 
@@ -133,21 +135,27 @@ Run `server/target/release/rusteck-server` with `STATIC_DIR=../web/dist`, a real
 
 ## 5. Layout
 
+> **Loose files at the repo root are normal** (README, LICENSE, Docker, contributing).  
+> App code lives only under `server/` and `web/`. Details: **[docs/directory.md](docs/directory.md)**.
+
 ```text
-rusteck/
-├── server/
-│   ├── src/
-│   │   ├── api/            # router assembly + shims
-│   │   ├── modules/        # core vertical slices
-│   │   ├── plugins/        # business plugins
-│   │   ├── scope/          # tenant + data scope
-│   │   ├── queue.rs / jobs / codegen / …
-│   └── tests/
-├── web/src/{pages,plugins,components,…}
-├── docs/
-├── scripts/bench.sh
-└── docker-compose.yml
+rusteck-admin/
+├── README* / LICENSE / CHANGELOG / CONTRIBUTING* / SECURITY   ← docs for humans
+├── Dockerfile / docker-compose.yml / .github/                 ← run & CI
+├── docs/          guides & screenshots
+├── scripts/       helpers
+├── server/        Rust API  ← change here
+│   └── src/{api,modules,plugins,entity,scope,codegen,…}
+└── web/           React UI  ← change here
+    └── src/{pages,plugins,components,lib,…}
 ```
+
+| Task | Where |
+|------|--------|
+| Core admin (users, roles, …) | `server/src/modules/` |
+| Pluggable business | `server/src/plugins/` + `web/src/pages/plugins/` |
+| Menu page | `web/src/pages/…` (matches menu `component`) |
+| Tenant / data scope | `server/src/scope/` |
 
 ### Permission pipeline
 
@@ -155,7 +163,7 @@ rusteck/
 request → require_auth → operation log (writes) → require_permission → handler
 ```
 
-Tiers: **public** → **session** (signed in) → **protected** (granted API). Only protected routes appear in the grant list.
+Tiers: **public** → **session** → **protected** (granted API).
 
 ## 6. Features
 
