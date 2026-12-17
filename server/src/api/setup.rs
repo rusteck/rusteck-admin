@@ -5,7 +5,8 @@
 use axum::{Json, extract::State};
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set, TransactionTrait, sea_query::Expr,
+    ActiveModelTrait, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, Set, TransactionTrait,
+    sea_query::{Expr, ExprTrait},
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -19,6 +20,11 @@ use crate::{
 };
 
 pub const INITIALIZED: &str = "system.initialized";
+
+/// `true` while the first-run wizard still needs to run.
+pub async fn pending(db: &sea_orm::DatabaseConnection) -> Result<bool, sea_orm::DbErr> {
+    Ok(super::params::get(db, INITIALIZED).await?.as_deref() == Some("false"))
+}
 
 pub fn public_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(status, finish))
@@ -46,7 +52,7 @@ async fn status(State(state): State<AppState>) -> ApiResult<SetupStatus> {
         _ => "mysql",
     };
     ok(SetupStatus {
-        required: super::params::get(&state.db, INITIALIZED).await?.as_deref() == Some("false"),
+        required: pending(&state.db).await?,
         database: database.into(),
         version: env!("CARGO_PKG_VERSION").into(),
         token_required: state.setup_token.is_some(),
@@ -122,15 +128,22 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
         user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(demo.id)).exec(&txn).await?;
         user::Entity::delete_by_id(demo.id).exec(&txn).await?;
     }
-    let token_version = admin.token_version + 1;
+    // Drop every API token from before setup (JWT sessions alone are not enough).
+    crate::entity::api_token::Entity::delete_many().exec(&txn).await?;
+    // End every session that may have been issued while the wizard was pending.
+    user::Entity::update_many()
+        .col_expr(user::Column::TokenVersion, Expr::col(user::Column::TokenVersion).add(1))
+        .exec(&txn)
+        .await?;
+    let admin = user::Entity::find_by_id(admin.id).one(&txn).await?.ok_or_else(|| {
+        AppError::Conflict("the default admin account no longer exists".into())
+    })?;
     let mut am = admin.into_active_model();
     am.username = Set(username.to_owned());
     am.nickname =
         Set(if req.nickname.trim().is_empty() { username.to_owned() } else { req.nickname.trim().to_owned() });
     am.password = Set(hash);
     am.email = Set(crate::api::users::non_empty(req.email));
-    // Signs out anyone who used the default password meanwhile.
-    am.token_version = Set(token_version);
     am.updated_at = Set(now.into());
     am.update(&txn).await?;
     param::Entity::update_many()
@@ -139,6 +152,7 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
         .exec(&txn)
         .await?;
     txn.commit().await?;
+    state.mark_setup_complete();
     state.cache.invalidate();
     ok_empty()
 }

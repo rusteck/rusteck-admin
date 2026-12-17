@@ -1,4 +1,7 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use sea_orm::DatabaseConnection;
 
@@ -39,6 +42,8 @@ pub struct AppState {
     pub plugins: Arc<Vec<Arc<dyn crate::plugins::Plugin>>>,
     pub codegen_root: Option<Arc<std::path::PathBuf>>,
     pub setup_token: Option<Arc<str>>,
+    /// Fast gate for "wizard still open"; cleared after setup (re-checked against the DB while true).
+    pub setup_pending: Arc<AtomicBool>,
     pub mailer: Option<Arc<crate::mail::Mailer>>,
     pub demo: bool,
     pub ai: Option<Arc<crate::ai::Ai>>,
@@ -55,5 +60,24 @@ impl AppState {
     /// The login security settings in force now (the system settings page changes them).
     pub fn security(&self) -> Security {
         self.security.read().expect("security lock").clone()
+    }
+
+    /// `true` while the first-run wizard is still required.
+    ///
+    /// While the in-memory flag is set we re-read the DB (another instance may have finished setup).
+    /// Once cleared, we do not touch `sys_params` on every request.
+    pub async fn setup_required(&self) -> Result<bool, sea_orm::DbErr> {
+        if !self.setup_pending.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        if crate::api::setup::pending(&self.db).await? {
+            return Ok(true);
+        }
+        self.setup_pending.store(false, Ordering::Release);
+        Ok(false)
+    }
+
+    pub fn mark_setup_complete(&self) {
+        self.setup_pending.store(false, Ordering::Release);
     }
 }
