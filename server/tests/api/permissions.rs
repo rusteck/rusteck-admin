@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use axum::http::{Method, StatusCode};
-use rusteck_server::{auth::Jwt, build_app};
+use rusteck_server::{auth::Jwt, build_app_with};
 use serde_json::{Value, json};
 
 use crate::common::*;
@@ -262,7 +262,7 @@ async fn menu_links_are_validated() {
 async fn upgrades_grant_new_file_apis_to_roles_that_manage_files() {
     use sea_orm::ConnectionTrait;
     let db = test_db().await;
-    let app = build_app(db.clone(), Jwt::new("test-secret", 1)).await.unwrap();
+    let app = build_app_with(db.clone(), Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let admin = login(&app, "admin").await;
     let (_, roles) = call(&app, Method::GET, "/api/roles", Some(&admin), None).await;
     let user_role = roles["data"].as_array().unwrap().iter().find(|r| r["code"] == "user").unwrap()["id"].clone();
@@ -292,7 +292,7 @@ async fn upgrades_grant_new_file_apis_to_roles_that_manage_files() {
     set(json!([id("GET", "/api/files"), id("PUT", "/api/files/{id}")])).await;
     db.execute_unprepared("DELETE FROM sys_seed_history WHERE name = 'grant:file_categories'").await.unwrap();
 
-    let upgraded = build_app(db.clone(), Jwt::new("test-secret", 1)).await.unwrap();
+    let upgraded = build_app_with(db.clone(), Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let demo = login(&upgraded, "demo").await;
     let (status, _) = call(&upgraded, Method::GET, "/api/file-categories", Some(&demo), None).await;
     assert_eq!(status, StatusCode::OK);
@@ -306,7 +306,7 @@ async fn upgrades_grant_new_file_apis_to_roles_that_manage_files() {
 
     // Runs once: a revocation survives the next restart.
     set(json!([id("GET", "/api/files")])).await;
-    let again = build_app(db, Jwt::new("test-secret", 1)).await.unwrap();
+    let again = build_app_with(db, Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let (status, _) = call(&again, Method::GET, "/api/file-categories", Some(&demo), None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }

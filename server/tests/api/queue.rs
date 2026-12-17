@@ -83,7 +83,7 @@ async fn app_with_tasks() -> (Router, DatabaseConnection) {
     let db = test_db().await;
     let mut plugins = plugins::installed();
     plugins.push(std::sync::Arc::new(TaskPlugin));
-    let settings = Settings { plugins, ..Settings::default() };
+    let settings = Settings { plugins, ..test_settings_with_queue() };
     (build_app_with(db.clone(), Jwt::new("test-secret", 1), settings).await.unwrap(), db)
 }
 
@@ -189,7 +189,7 @@ async fn finished_export(app: &Router, token: &str, body: Value) -> Value {
 
 #[tokio::test]
 async fn exports_run_in_the_background_as_their_user() {
-    let app = app().await;
+    let app = build_app_with(test_db().await, Jwt::new("test-secret", 1), test_settings_with_queue()).await.unwrap();
     let admin = login(&app, "admin").await;
     let demo = login(&app, "demo").await;
     let done =
@@ -244,7 +244,7 @@ async fn notifications_reach_streams_on_other_instances() {
     let Ok(redis_url) = std::env::var("TEST_REDIS_URL") else { return };
     let db = test_db().await;
     let instance = |db: DatabaseConnection| {
-        let settings = Settings { redis_url: Some(redis_url.clone()), ..Settings::default() };
+        let settings = Settings { redis_url: Some(redis_url.clone()), ..test_settings() };
         async move { build_app_with(db, Jwt::new("test-secret", 1), settings).await.unwrap() }
     };
     let (a, b) = (instance(db.clone()).await, instance(db).await);

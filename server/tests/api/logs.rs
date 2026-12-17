@@ -1,7 +1,7 @@
 //! Operation and error logs, dashboard figures.
 
 use axum::http::{Method, StatusCode};
-use rusteck_server::{auth::Jwt, build_app};
+use rusteck_server::{auth::Jwt, build_app_with};
 use serde_json::json;
 
 use crate::common::*;
@@ -61,7 +61,7 @@ async fn operation_log_keeps_bodies_without_secrets() {
 async fn server_errors_are_recorded_without_leaking_details() {
     use sea_orm::ConnectionTrait;
     let db = test_db().await;
-    let app = build_app(db.clone(), Jwt::new("test-secret", 1)).await.unwrap();
+    let app = build_app_with(db.clone(), Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let admin = login(&app, "admin").await;
     // Break one table so its list fails inside the database.
     db.execute_unprepared("DROP TABLE sys_params").await.unwrap();
