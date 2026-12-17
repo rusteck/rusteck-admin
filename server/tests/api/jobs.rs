@@ -46,7 +46,7 @@ async fn jobs_validate_run_and_record() {
 #[tokio::test]
 async fn scheduler_runs_due_jobs() {
     let db = test_db().await;
-    let settings = rusteck_server::Settings { scheduler: true, ..Default::default() };
+    let settings = rusteck_server::Settings { scheduler: true, ..test_settings() };
     let app = rusteck_server::build_app_with(db, Jwt::new("test-secret", 1), settings).await.unwrap();
     let admin = login(&app, "admin").await;
     let every_second =

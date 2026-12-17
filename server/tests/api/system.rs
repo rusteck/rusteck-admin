@@ -91,7 +91,7 @@ async fn setup_wizard_runs_once_and_replaces_defaults() {
 
 #[tokio::test]
 async fn setup_token_is_required_when_configured() {
-    let settings = rusteck_server::Settings { setup_token: Some("s3t-up-t0ken".into()), ..Default::default() };
+    let settings = rusteck_server::Settings { setup_token: Some("s3t-up-t0ken".into()), ..test_settings() };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let (_, status) = call(&app, Method::GET, "/api/setup", None, None).await;
     assert_eq!(status["data"]["token_required"], true);
@@ -114,7 +114,7 @@ async fn system_settings_apply_at_once_and_persist() {
     let dir = std::env::temp_dir().join(format!("rusteck-cfg-{}", uuid::Uuid::new_v4()));
     let settings = || rusteck_server::Settings {
         storage: rusteck_server::storage::Storage::new(dir.clone(), 10 * 1024 * 1024),
-        ..Default::default()
+        ..test_settings()
     };
     let db = test_db().await;
     let app = rusteck_server::build_app_with(db.clone(), Jwt::new("test-secret", 24), settings()).await.unwrap();
@@ -240,7 +240,7 @@ async fn instances_share_state_through_redis() {
     let Ok(redis_url) = std::env::var("TEST_REDIS_URL") else { return };
     let db = test_db().await;
     let instance = |db: sea_orm::DatabaseConnection| {
-        let settings = rusteck_server::Settings { redis_url: Some(redis_url.clone()), ..Default::default() };
+        let settings = rusteck_server::Settings { redis_url: Some(redis_url.clone()), ..test_settings() };
         async move { rusteck_server::build_app_with(db, Jwt::new("test-secret", 1), settings).await.unwrap() }
     };
     let a = instance(db.clone()).await;

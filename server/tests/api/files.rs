@@ -15,7 +15,7 @@ async fn files_upload_serve_and_delete() {
     let dir = std::env::temp_dir().join(format!("rusteck-test-{}", std::process::id()));
     let settings = rusteck_server::Settings {
         storage: rusteck_server::storage::Storage::new(dir.clone(), 1024),
-        ..Default::default()
+        ..test_settings()
     };
     let db = test_db().await;
     let app = rusteck_server::build_app_with(db, Jwt::new("test-secret", 1), settings).await.unwrap();
@@ -57,7 +57,7 @@ async fn bucket_storage_and_chunked_uploads() {
     let bucket = std::sync::Arc::new(object_store::memory::InMemory::new());
     let settings = || rusteck_server::Settings {
         storage: rusteck_server::storage::Storage::with_store(parts.clone(), bucket.clone(), "s3", None, 1024 * 1024),
-        ..Default::default()
+        ..test_settings()
     };
     let db = test_db().await;
     let app = rusteck_server::build_app_with(db.clone(), Jwt::new("test-secret", 24), settings()).await.unwrap();
@@ -132,7 +132,7 @@ async fn media_categories_hold_files_and_fold_into_their_parent() {
     let dir = std::env::temp_dir().join(format!("rusteck-cat-{}", uuid::Uuid::new_v4().simple()));
     let settings = rusteck_server::Settings {
         storage: rusteck_server::storage::Storage::new(dir.clone(), 1024),
-        ..Default::default()
+        ..test_settings()
     };
     let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
     let admin = login(&app, "admin").await;
