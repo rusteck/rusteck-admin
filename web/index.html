@@ -10,11 +10,15 @@
       const t = localStorage.getItem('theme')
       if (t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches))
         document.documentElement.classList.add('dark')
-      // Interface size (see src/stores/settings.ts), so the page doesn't jump once the app loads.
+      // Size, corner radius and color filters too (see src/stores/settings.ts).
       try {
-        const size = JSON.parse(localStorage.getItem('rusteck-settings') || '{}').state?.uiSize
-        const px = { compact: 15, large: 17 }[size]
-        if (px) document.documentElement.style.fontSize = px + 'px'
+        const s = JSON.parse(localStorage.getItem('rusteck-settings') || '{}').state || {}
+        const root = document.documentElement
+        const px = { compact: 15, large: 17 }[s.uiSize]
+        if (px) root.style.fontSize = px + 'px'
+        if (typeof s.radius === 'number') root.style.setProperty('--radius', s.radius + 'rem')
+        if (s.grayscale) root.classList.add('grayscale-mode')
+        if (s.colorWeak) root.classList.add('color-weak-mode')
       } catch {}
     </script>
     <style>
