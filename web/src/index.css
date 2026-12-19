@@ -158,6 +158,11 @@
   --sidebar-ring: var(--accent-d);
 }
 
+/* Settings → Color filters. On the root element a filter keeps fixed elements in place. */
+html.grayscale-mode { filter: grayscale(1); }
+html.color-weak-mode { filter: invert(0.8); }
+html.grayscale-mode.color-weak-mode { filter: grayscale(1) invert(0.8); }
+
 /* Thin progress bar shown while requests are in flight. */
 @keyframes rusteck-progress {
   0% { transform: translateX(-100%); }

@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { DynamicPage } from '@/components/dynamic-page'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { flattenMenus, isPage, useMyMenus } from '@/lib/queries'
-import { useSettings } from '@/stores/settings'
+import { type PageAnimation, useSettings } from '@/stores/settings'
 import { useTabs } from '@/stores/tabs'
 import { useSite } from '@/lib/site'
-import { AppSidebar } from './app-sidebar'
+import { activeRoot, MIX_RAIL_WIDTH, visible } from '@/lib/menus'
+import { AppSidebar, MixSidebar } from './app-sidebar'
 import { Header } from './header'
 import { TabsBar } from './tabs-bar'
+import { Watermark } from './watermark'
 
 /** Opens a tab for every page the user visits. */
 function useTrackTabs() {
@@ -38,18 +41,39 @@ function useKeptPages(pathname: string) {
   return next
 }
 
+const ANIMATIONS: Record<PageAnimation, string> = {
+  'fade-slide': 'animate-in fade-in-0 slide-in-from-bottom-1 duration-300',
+  fade: 'animate-in fade-in-0 duration-300',
+  zoom: 'animate-in fade-in-0 zoom-in-[0.98] duration-300',
+  none: '',
+}
+
+/** The sidebar the layout mode asks for; phones always get the full menu tree in a drawer. */
+function ModeSidebar() {
+  const mode = useSettings((s) => s.layoutMode)
+  const isMobile = useIsMobile()
+  const { pathname } = useLocation()
+  const { data: menus = [] } = useMyMenus()
+  if (isMobile || mode === 'vertical') return <AppSidebar />
+  if (mode === 'mix') return <MixSidebar />
+  if (mode === 'top-mix') return <AppSidebar root={activeRoot(visible(menus), pathname) ?? null} />
+  return null
+}
+
 export function AppLayout() {
   const { pathname } = useLocation()
-  const { showTabs, showFooter } = useSettings()
+  const { showTabs, showFooter, layoutMode, pageAnimation } = useSettings()
   const site = useSite()
   const refreshKeys = useTabs((s) => s.refreshKeys)
   const refreshKey = refreshKeys[pathname] ?? 0
   const kept = useKeptPages(pathname)
   useTrackTabs()
+  const widths = layoutMode === 'mix' ? { '--sidebar-width': '18rem', '--sidebar-width-icon': MIX_RAIL_WIDTH } : undefined
 
   return (
-    <SidebarProvider>
-      <AppSidebar />
+    <SidebarProvider style={widths as React.CSSProperties}>
+      <ModeSidebar />
+      <Watermark />
       <SidebarInset className="min-w-0">
         <div className="sticky top-0 z-20 bg-background">
           <Header />
@@ -62,7 +86,7 @@ export function AppLayout() {
             </div>
           ))}
           {!kept.includes(pathname) && (
-            <div key={`${pathname}#${refreshKey}`} className="animate-in fade-in-0 slide-in-from-bottom-1 duration-300">
+            <div key={`${pathname}#${refreshKey}`} className={ANIMATIONS[pageAnimation] ?? ANIMATIONS['fade-slide']}>
               <Outlet />
             </div>
           )}
