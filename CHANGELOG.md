@@ -6,6 +6,8 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.2] — 2026-12-20
+
 ### Added
 
 - Release tags `vX.Y.Z` publish a multi-arch image (linux/amd64 + linux/arm64, built on native runners) to `ghcr.io/rusteck/rusteck-admin`, tagged `X.Y.Z`, `X.Y`, `latest` (not for pre-releases) and `sha-<commit>`, with OCI labels and a build provenance attestation; an existing tag can be published by hand (`workflow_dispatch`)
@@ -14,9 +16,9 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Concurrent logins could answer 500: Argon2 password checks (and hashing on password change/reset, user create/import, setup) ran on the async worker threads, so a burst of logins (every failed one costs a check, unknown usernames too since 0.1.1) stalled the runtime and in-flight Redis calls hit redis-rs's 500 ms response timeout; hashing now runs on the blocking pool, at most one per CPU at a time, so other requests and Redis replies keep flowing
 - `scripts/bench.sh` benchmarked `/api/metrics` anonymously, which since it became permission-checked only timed the 401 path; it now takes `BENCH_TOKEN` (API token or JWT) or signs in once with `BENCH_USER`/`BENCH_PASSWORD` (no retries, so it can't trip the login lockout), checks every endpoint answers 200 before loading it, and skips auth-only endpoints with a notice when it has no token
 - The web build bundled `src/pages/system/settings.test.tsx` (with testing-library, ~508 KB) because the dynamic page glob also matched test files, and a menu whose `component` pointed at it could load it; the glob now leaves out `*.test.tsx`, `*.spec.tsx`, `__tests__/` and `__mocks__/`, and CI fails when `dist/assets` contains a test chunk or testing-library code (`pnpm check:dist`)
-- Concurrent logins could answer 500: Argon2 password checks (and hashing on password change/reset, user create/import, setup) ran on the async worker threads, so a burst of logins (every failed one costs a check, unknown usernames too since 0.1.1) stalled the runtime and in-flight Redis calls hit redis-rs's 500 ms response timeout; hashing now runs on the blocking pool, at most one per CPU at a time, so other requests and Redis replies keep flowing
 
 ## [0.1.1] — 2026-12-20
 
@@ -53,6 +55,7 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
-[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/rusteck/rusteck-admin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0
