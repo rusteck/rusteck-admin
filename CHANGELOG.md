@@ -12,6 +12,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - Completing setup deletes all API tokens and bumps every user's `token_version`
 - Startup refuses known insecure `JWT_SECRET` placeholders (`change-me`, demo Compose secret, …) and secrets shorter than 16 characters; demo Compose leaves the secret unset so a random one is generated
 - `GET /api/metrics` is permission-checked (no longer public); roles that can open server monitor inherit it via `grant:metrics`
+- Platform users who aren't admins can no longer escalate their own privileges: they grant or revoke only menus/APIs their roles hold, assign or remove only roles within those permissions (user create, edit and Excel import), and cannot assign the platform `admin` role or edit, reset the password of, disable or delete an admin's account; only platform admins grant freely
 
 ## [0.1.0] — 2026-12-17
 
