@@ -1,0 +1,47 @@
+# Render Blueprint: https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin
+# One web service (the published image) + one free PostgreSQL. Docs: docs/getting-started.md#d-deploy-to-render
+#
+# The service runs the GHCR image instead of building the Dockerfile on Render: the Rust release
+# build is slow and memory-hungry on Render's builders, while pulling the image deploys in seconds
+# and runs exactly what CI built. To build from source instead (e.g. a fork with code changes),
+# replace `runtime: image` and `image:` with:
+#   runtime: docker
+#   dockerfilePath: ./Dockerfile
+#
+# Free plan limits: the database expires 30 days after creation; the web service sleeps after
+# 15 idle minutes (the next request waits for a cold start); there is no persistent disk, so
+# uploads saved locally (UPLOAD_DIR) vanish on every restart or deploy — set STORAGE=s3 to keep them.
+services:
+  - type: web
+    name: rusteck-admin
+    runtime: image
+    image:
+      url: ghcr.io/rusteck/rusteck-admin:latest
+    plan: free
+    region: oregon
+    healthCheckPath: /api/healthz
+    envVars:
+      # The image listens on 8080 (SERVER_ADDR); tell Render to route there.
+      - key: PORT
+        value: "8080"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rusteck-db
+          property: connectionString
+      # Keeps sessions valid across restarts; Render generates a random value once.
+      - key: JWT_SECRET
+        generateValue: true
+      # Token for the first-run setup wizard: read it under the service's Environment tab.
+      - key: SETUP_TOKEN
+        generateValue: true
+      # Built web app inside the image (already the image default; kept explicit).
+      - key: STATIC_DIR
+        value: /app/web
+
+databases:
+  - name: rusteck-db
+    plan: free
+    region: oregon
+    databaseName: rusteck
+    user: rusteck
+    postgresMajorVersion: "17"

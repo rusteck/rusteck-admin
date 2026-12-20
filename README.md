@@ -73,6 +73,24 @@ docker compose --profile demo up --build
 
 > Use a real `JWT_SECRET` on any shared host; prefer PostgreSQL / MySQL in production.
 
+### Prebuilt image (GHCR)
+
+Every release tag publishes `ghcr.io/rusteck/rusteck-admin` (linux/amd64 + linux/arm64; tags `X.Y.Z`, `X.Y`, `latest`, `sha-…`):
+
+```bash
+docker run -d --name rusteck -p 8080:8080 -v rusteck-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" ghcr.io/rusteck/rusteck-admin:latest
+docker logs rusteck 2>&1 | grep setup   # setup token for the wizard
+```
+
+In Compose, replace `build: .` with `image: ghcr.io/rusteck/rusteck-admin:latest`. Pin a version (`:0.1`) for real deploys.
+
+### Deploy to Render
+
+<a href="https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin"><img alt="Deploy to Render" src="https://render.com/images/deploy-to-render-button.svg" /></a>
+
+One click creates the web service (GHCR image) and a free PostgreSQL from [`render.yaml`](render.yaml); `JWT_SECRET` and `SETUP_TOKEN` are generated — read `SETUP_TOKEN` under the service's **Environment** tab to finish the setup wizard. The free plan is for trying it out: the database expires after 30 days, the service sleeps after 15 idle minutes, and local uploads are lost on restart. Details: [getting-started.md](docs/getting-started.md#d-deploy-to-render).
+
 ## 1. Introduction
 
 **rusteck** is a full-stack admin scaffold on **Rust (Axum + SeaORM)** and **React + shadcn/ui**, with:
