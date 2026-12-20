@@ -3,16 +3,18 @@
 //! - Platform users (tenant 0) see every tenant's data and alone run the installation: tenants,
 //!   menus, APIs, settings, jobs, plugins, the code generator, logs of errors…
 //! - A tenant's users see only their tenant: its users (so also what those users uploaded and
-//!   logged), roles, forms, and generated records. They may grant roles only what they hold.
+//!   logged), roles, forms, and generated records.
+//! - Only the platform's admins grant freely; everyone else may grant roles, and assign users
+//!   roles, only within what they hold themselves.
 
 use std::collections::HashSet;
 
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter};
 
 use crate::{
-    entity::{role_api, role_menu, tenant, user},
+    entity::{role, role_api, role_menu, tenant, user, user_role},
     error::AppError,
-    middleware::CurrentUser,
+    middleware::{CurrentUser, auth::ADMIN_ROLE},
 };
 
 pub const PLATFORM: i64 = 0;
@@ -109,12 +111,13 @@ pub async fn check_room(db: &DatabaseConnection, tenant_id: i64, more: u64) -> R
     Ok(())
 }
 
-/// Menus and APIs a tenant user may hand out: those their own roles hold. `None` for the platform.
-pub async fn grantable(
-    db: &DatabaseConnection,
+/// Menus and APIs the caller may hand out: those their own roles hold. `None` (anything) only for
+/// the platform's admins; every other caller, platform or tenant, grants at most what they have.
+pub async fn grantable<C: ConnectionTrait>(
+    db: &C,
     current: &CurrentUser,
 ) -> Result<Option<(HashSet<i64>, HashSet<i64>)>, AppError> {
-    if scope(current).is_none() {
+    if current.is_admin {
         return Ok(None);
     }
     let menus = role_menu::Entity::find()
@@ -132,6 +135,76 @@ pub async fn grantable(
         .map(|r| r.api_id)
         .collect();
     Ok(Some((menus, apis)))
+}
+
+/// Fails with 403 unless the caller may give (or take away) these roles: the platform's admin role
+/// only by an admin, any other only if every menu and API it holds is [`grantable`] by the caller.
+pub async fn ensure_may_assign<C: ConnectionTrait>(
+    db: &C,
+    current: &CurrentUser,
+    role_ids: &[i64],
+) -> Result<(), AppError> {
+    if current.is_admin || role_ids.is_empty() {
+        return Ok(());
+    }
+    let roles = role::Entity::find().filter(role::Column::Id.is_in(role_ids.to_vec())).all(db).await?;
+    if roles.iter().any(is_admin_role) {
+        return Err(AppError::Forbidden("only an administrator can assign the admin role".into()));
+    }
+    let Some((menus, apis)) = grantable(db, current).await? else { return Ok(()) };
+    let beyond_menus = role_menu::Entity::find()
+        .filter(role_menu::Column::RoleId.is_in(role_ids.to_vec()))
+        .all(db)
+        .await?
+        .iter()
+        .any(|r| !menus.contains(&r.menu_id));
+    let beyond_apis = role_api::Entity::find()
+        .filter(role_api::Column::RoleId.is_in(role_ids.to_vec()))
+        .all(db)
+        .await?
+        .iter()
+        .any(|r| !apis.contains(&r.api_id));
+    if beyond_menus || beyond_apis {
+        return Err(AppError::Forbidden("you can assign only roles whose permissions you have yourself".into()));
+    }
+    Ok(())
+}
+
+/// Fails with 403 when a non-admin caller targets a platform admin's account: changing its
+/// details, password or status would let them take it over.
+pub async fn ensure_not_admin_account<C: ConnectionTrait>(
+    db: &C,
+    current: &CurrentUser,
+    user_ids: &[i64],
+) -> Result<(), AppError> {
+    if current.is_admin || user_ids.is_empty() {
+        return Ok(());
+    }
+    let admin_roles: Vec<i64> = role::Entity::find()
+        .filter(role::Column::TenantId.eq(PLATFORM))
+        .filter(role::Column::Code.eq(ADMIN_ROLE))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    if admin_roles.is_empty() {
+        return Ok(());
+    }
+    let admins = user_role::Entity::find()
+        .filter(user_role::Column::UserId.is_in(user_ids.to_vec()))
+        .filter(user_role::Column::RoleId.is_in(admin_roles))
+        .count(db)
+        .await?;
+    if admins > 0 {
+        return Err(AppError::Forbidden("only an administrator can manage an administrator's account".into()));
+    }
+    Ok(())
+}
+
+/// The platform's admin role, the one that bypasses every permission check.
+pub fn is_admin_role(r: &role::Model) -> bool {
+    r.tenant_id == PLATFORM && r.code == ADMIN_ROLE
 }
 
 #[cfg(test)]
