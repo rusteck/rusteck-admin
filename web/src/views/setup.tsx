@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useT } from '@/i18n'
+import { useDocumentTitle } from '@/lib/site'
 import { api, ApiError } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
 import { useSetupStatus } from '@/lib/setup'
@@ -34,6 +35,7 @@ function strength(p: string) {
 
 export function SetupPage() {
   const t = useT()
+  useDocumentTitle(t.setup.title)
   const s = t.setup
   const navigate = useNavigate()
   const queryClient = useQueryClient()
