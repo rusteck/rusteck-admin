@@ -146,10 +146,10 @@ async fn check_login(
     let invalid = || AppError::bad_request("invalid username or password");
     // An unknown username costs the same hashing as a wrong password: no timing difference.
     let Some(user) = found else {
-        verify_password_dummy(&req.password);
+        verify_password_dummy(&req.password).await;
         return Err(invalid());
     };
-    if !verify_password(&req.password, &user.password) {
+    if !verify_password(&req.password, &user.password).await {
         return Err(invalid());
     }
     if !user.enabled {
@@ -378,11 +378,11 @@ async fn change_password(
         return Err(AppError::bad_request("password must be at least 6 characters"));
     }
     let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
-    if !verify_password(&req.old_password, &u.password) {
+    if !verify_password(&req.old_password, &u.password).await {
         return Err(AppError::bad_request("old password is incorrect"));
     }
     let mut am = u.into_active_model();
-    am.password = Set(hash_password(&req.new_password)?);
+    am.password = Set(hash_password(&req.new_password).await?);
     am.updated_at = Set(Utc::now().into());
     let u = am.update(&state.db).await?;
     // Every session ends, this one too: the client signs in again with the new password.

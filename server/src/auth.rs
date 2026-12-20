@@ -8,7 +8,44 @@ use chrono::Utc;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 
-pub fn hash_password(password: &str) -> anyhow::Result<String> {
+/// Hashes a password with Argon2.
+///
+/// Argon2 is deliberately slow (tens of milliseconds and ~19 MiB per call in release builds), so
+/// it runs on the blocking pool, never on an async worker: there, a burst of logins would stall
+/// every other request on that worker and push in-flight Redis calls past their response timeout
+/// (500 ms in redis-rs), turning plain wrong-password attempts into 500s. A semaphore keeps at most
+/// one hash per CPU going, which bounds the memory a burst can take; the rest wait asynchronously.
+pub async fn hash_password(password: &str) -> anyhow::Result<String> {
+    let password = password.to_owned();
+    off_runtime(move || hash_password_sync(&password)).await?
+}
+
+/// Whether `password` matches the Argon2 PHC string `hash`; see [`hash_password`] for where it runs.
+pub async fn verify_password(password: &str, hash: &str) -> bool {
+    let (password, hash) = (password.to_owned(), hash.to_owned());
+    off_runtime(move || verify_password_sync(&password, &hash)).await.unwrap_or(false)
+}
+
+/// Does the work of [`verify_password`] for a user that doesn't exist, so the time a failed login
+/// takes doesn't tell which usernames do. Always `false`.
+pub async fn verify_password_dummy(password: &str) -> bool {
+    static DUMMY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| hash_password_sync("no such user").expect("hash a dummy password"));
+    let password = password.to_owned();
+    let _ = off_runtime(move || verify_password_sync(&password, &DUMMY)).await;
+    false
+}
+
+/// Runs CPU-heavy `work` on the blocking pool, at most one per CPU at a time.
+async fn off_runtime<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> anyhow::Result<T> {
+    static SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+        tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(4, std::num::NonZero::get))
+    });
+    let _slot = SLOTS.acquire().await?;
+    Ok(tokio::task::spawn_blocking(work).await?)
+}
+
+fn hash_password_sync(password: &str) -> anyhow::Result<String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -16,19 +53,10 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
         .map_err(|e| anyhow::anyhow!("hash password: {e}"))
 }
 
-pub fn verify_password(password: &str, hash: &str) -> bool {
+fn verify_password_sync(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
         .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
         .unwrap_or(false)
-}
-
-/// Does the work of [`verify_password`] for a user that doesn't exist, so the time a failed login
-/// takes doesn't tell which usernames do. Always `false`.
-pub fn verify_password_dummy(password: &str) -> bool {
-    static DUMMY: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| hash_password("no such user").expect("hash a dummy password"));
-    let _ = verify_password(password, &DUMMY);
-    false
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -101,11 +129,39 @@ impl Jwt {
 mod tests {
     use super::*;
 
-    #[test]
-    fn password_roundtrip() {
-        let hash = hash_password("123456").unwrap();
-        assert!(verify_password("123456", &hash));
-        assert!(!verify_password("1234567", &hash));
+    #[tokio::test]
+    async fn password_roundtrip() {
+        let hash = hash_password("123456").await.unwrap();
+        assert!(verify_password("123456", &hash).await);
+        assert!(!verify_password("1234567", &hash).await);
+        assert!(!verify_password_dummy("123456").await);
+    }
+
+    /// Hashing must not hold an async worker: with one worker, a ticker keeps ticking while a
+    /// burst of password checks runs (a blocked worker would stall it for a whole hash or more).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn password_checks_leave_the_runtime_free() {
+        let hash = hash_password("123456").await.unwrap();
+        let start = std::time::Instant::now();
+        let checks: Vec<_> = (0..8)
+            .map(|_| {
+                let hash = hash.clone();
+                tokio::spawn(async move { verify_password("wrong", &hash).await })
+            })
+            .collect();
+        let mut worst = std::time::Duration::ZERO;
+        let mut last = std::time::Instant::now();
+        while !checks.iter().all(tokio::task::JoinHandle::is_finished) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            worst = worst.max(last.elapsed());
+            last = std::time::Instant::now();
+        }
+        let took = start.elapsed();
+        for c in checks {
+            assert!(!c.await.unwrap());
+        }
+        // Eight checks take many ticks; a stalled runtime shows up as a gap as long as one hash.
+        assert!(worst < took / 4, "the runtime stalled for {worst:?} of {took:?}");
     }
 
     #[test]
