@@ -130,6 +130,62 @@ export DATABASE_URL='postgres://…'
 
 ---
 
+## 方式 D：一键部署到 Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin)
+
+按钮读取仓库根目录的 [`render.yaml`](../render.yaml)，创建：
+
+- **rusteck-admin**：免费 Web 服务，运行 `ghcr.io/rusteck/rusteck-admin:latest`，健康检查 `/api/healthz`
+- **rusteck-db**：免费 PostgreSQL，连接串注入为 `DATABASE_URL`
+- `JWT_SECRET`、`SETUP_TOKEN`：由 Render 一次性随机生成
+
+部署完成后打开服务地址，初始化向导会要求填写令牌：在 Render 控制台该服务的 **Environment** 页复制 `SETUP_TOKEN`（日志里也会打印 `/setup?token=…`）。
+
+免费套餐只适合试用：
+
+| 限制 | 影响 |
+|------|------|
+| 免费 PostgreSQL 创建 **30 天**后过期 | 到期前升级数据库套餐，或把 `DATABASE_URL` 换成别的 Postgres，否则数据丢失 |
+| 免费 Web 服务**空闲 15 分钟休眠** | 下一次请求要等冷启动（最长约一分钟） |
+| **没有持久磁盘** | 上传到本地存储（`UPLOAD_DIR`）的文件在每次重启或部署后消失；要保留请设 `STORAGE=s3` 及 `S3_*` 变量 |
+
+Blueprint 直接拉取已发布的镜像，而不是在 Render 的构建机上编译 Rust（慢且吃内存）。改过代码的 fork 想从源码构建：把 `render.yaml` 里的 `runtime: image` 和 `image:` 换成 `runtime: docker` 与 `dockerfilePath: ./Dockerfile`。
+
+---
+
+## 方式 E：Docker 镜像（GHCR）
+
+每个发布 tag `vX.Y.Z` 都会推送 `ghcr.io/rusteck/rusteck-admin`（linux/amd64 + linux/arm64），标签为 `X.Y.Z`、`X.Y`、`latest`（预发布版除外）和 `sha-<commit>`。默认使用 `/data` 卷里的 SQLite：
+
+```bash
+docker run -d --name rusteck -p 8080:8080 -v rusteck-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" \
+  ghcr.io/rusteck/rusteck-admin:0.1
+docker logs rusteck 2>&1 | grep setup
+```
+
+要用数据库服务器，加 `-e DATABASE_URL=postgres://…`（或 `mysql://…`）。Compose 里直接用镜像、不再构建：
+
+```yaml
+services:
+  app:
+    image: ghcr.io/rusteck/rusteck-admin:0.1
+    ports: ["8080:8080"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?请设置足够长的随机串}
+      DATABASE_URL: postgres://rusteck:rusteck@postgres:5432/rusteck
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - rusteck-data:/data
+```
+
+（把这个服务加进仓库的 `docker-compose.yml`——`postgres` 服务和 `rusteck-data` 卷已在其中定义——再执行 `docker compose up -d app`。）
+
+---
+
 ## 接下来做什么
 
 | 目标 | 文档 |

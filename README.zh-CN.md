@@ -61,6 +61,24 @@ docker compose --profile demo up --build
 
 > 对外演示请更换真实 `JWT_SECRET`；生产建议使用 PostgreSQL / MySQL。
 
+### 预构建镜像（GHCR）
+
+每个发布 tag 都会推送 `ghcr.io/rusteck/rusteck-admin`（linux/amd64 + linux/arm64；标签 `X.Y.Z`、`X.Y`、`latest`、`sha-…`）：
+
+```bash
+docker run -d --name rusteck -p 8080:8080 -v rusteck-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" ghcr.io/rusteck/rusteck-admin:latest
+docker logs rusteck 2>&1 | grep setup   # 初始化向导的令牌
+```
+
+Compose 里把 `build: .` 换成 `image: ghcr.io/rusteck/rusteck-admin:latest` 即可。正式部署请固定版本（如 `:0.1`）。
+
+### 一键部署到 Render
+
+<a href="https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin"><img alt="Deploy to Render" src="https://render.com/images/deploy-to-render-button.svg" /></a>
+
+按 [`render.yaml`](render.yaml) 一键创建 Web 服务（GHCR 镜像）和免费 PostgreSQL；`JWT_SECRET`、`SETUP_TOKEN` 自动生成——在服务的 **Environment** 页查看 `SETUP_TOKEN`，用它完成初始化向导。免费套餐仅适合试用：数据库 30 天后过期，服务空闲 15 分钟休眠，本地上传的文件重启即丢。详见 [使用步骤](docs/getting-started.zh-CN.md#方式-d一键部署到-render)。
+
 ## 1. 项目介绍
 
 **rusteck** 是一套基于 **Rust（Axum + SeaORM）** 与 **React + shadcn/ui** 的全栈管理后台脚手架，集成：
