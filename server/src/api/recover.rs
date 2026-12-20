@@ -115,7 +115,7 @@ async fn reset(State(state): State<AppState>, Json(req): Json<ResetReq>) -> ApiR
     }
     let u = user::Entity::find_by_id(pending.user_id).one(&state.db).await?.ok_or_else(wrong)?;
     let mut am = u.into_active_model();
-    am.password = Set(hash_password(&req.password)?);
+    am.password = Set(hash_password(&req.password).await?);
     am.updated_at = Set(Utc::now().into());
     let u = am.update(&state.db).await?;
     super::auth::end_sessions(&state, u).await?;

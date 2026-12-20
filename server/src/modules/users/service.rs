@@ -208,7 +208,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
         tenant_id: Set(tenant),
         nickname: Set(if req.nickname.trim().is_empty() { username.clone() } else { req.nickname.trim().into() }),
         username: Set(username),
-        password: Set(hash_password(&req.password)?),
+        password: Set(hash_password(&req.password).await?),
         email: Set(non_empty(req.email)),
         phone: Set(non_empty(req.phone)),
         avatar: Set(None),
@@ -297,7 +297,7 @@ pub async fn reset_password(
     let u = query::ensure_user(&state.db, current, id).await?;
     scope::tenant::ensure_not_admin_account(&state.db, current, &[id]).await?;
     let mut am = u.into_active_model();
-    am.password = Set(hash_password(password)?);
+    am.password = Set(hash_password(password).await?);
     am.updated_at = Set(Utc::now().into());
     Ok(am.update(&state.db).await?)
 }
@@ -420,7 +420,7 @@ pub async fn import(state: &AppState, current: &CurrentUser, bytes: &[u8]) -> Re
         let created = user::ActiveModel {
             tenant_id: Set(tenant),
             username: Set(username),
-            password: Set(hash_password(&password)?),
+            password: Set(hash_password(&password).await?),
             nickname: Set(nickname),
             email: Set(non_empty(Some(get("email")))),
             phone: Set(non_empty(Some(get("phone")))),

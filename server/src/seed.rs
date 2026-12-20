@@ -902,7 +902,7 @@ async fn base(txn: &DatabaseTransaction) -> anyhow::Result<()> {
     {
         let u = user::ActiveModel {
             username: Set(username.into()),
-            password: Set(hash_password("123456")?),
+            password: Set(hash_password("123456").await?),
             nickname: Set(nickname.into()),
             email: Set(None),
             phone: Set(None),
