@@ -199,7 +199,7 @@ cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 cd web && pnpm lint && pnpm test && pnpm build
 ```
 
-Latency smoke: `./scripts/bench.sh` — see [docs/benchmark.md](docs/benchmark.md).
+Latency smoke: `./scripts/bench.sh` (set `BENCH_TOKEN` to include auth-only endpoints such as `/api/metrics`) — see [docs/benchmark.md](docs/benchmark.md).
 
 ## 8. Configuration
 
