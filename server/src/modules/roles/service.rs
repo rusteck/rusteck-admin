@@ -154,10 +154,19 @@ pub async fn set_menus(state: &AppState, current: &CurrentUser, id: i64, mut ids
     {
         return Err(AppError::bad_request("unknown menu id"));
     }
-    if let Some((menus, _)) = tenant::grantable(&state.db, current).await?
-        && ids.iter().any(|m| !menus.contains(m))
-    {
-        return Err(AppError::Forbidden("you can grant only menus you have yourself".into()));
+    if let Some((menus, _)) = tenant::grantable(&state.db, current).await? {
+        // Added or removed, every change must be within what the caller holds.
+        let held: Vec<i64> = role_menu::Entity::find()
+            .filter(role_menu::Column::RoleId.eq(id))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|r| r.menu_id)
+            .collect();
+        let mut changed = ids.iter().filter(|x| !held.contains(x)).chain(held.iter().filter(|x| !ids.contains(x)));
+        if changed.any(|x| !menus.contains(x)) {
+            return Err(AppError::Forbidden("you can grant or revoke only menus you have yourself".into()));
+        }
     }
     let txn = state.db.begin().await?;
     role_menu::Entity::delete_many().filter(role_menu::Column::RoleId.eq(id)).exec(&txn).await?;
@@ -192,10 +201,19 @@ pub async fn set_apis(state: &AppState, current: &CurrentUser, id: i64, mut ids:
     {
         return Err(AppError::bad_request("unknown api id"));
     }
-    if let Some((_, apis)) = tenant::grantable(&state.db, current).await?
-        && ids.iter().any(|a| !apis.contains(a))
-    {
-        return Err(AppError::Forbidden("you can grant only APIs you have yourself".into()));
+    if let Some((_, apis)) = tenant::grantable(&state.db, current).await? {
+        // Added or removed, every change must be within what the caller holds.
+        let held: Vec<i64> = role_api::Entity::find()
+            .filter(role_api::Column::RoleId.eq(id))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|r| r.api_id)
+            .collect();
+        let mut changed = ids.iter().filter(|x| !held.contains(x)).chain(held.iter().filter(|x| !ids.contains(x)));
+        if changed.any(|x| !apis.contains(x)) {
+            return Err(AppError::Forbidden("you can grant or revoke only APIs you have yourself".into()));
+        }
     }
     let txn = state.db.begin().await?;
     role_api::Entity::delete_many().filter(role_api::Column::RoleId.eq(id)).exec(&txn).await?;
