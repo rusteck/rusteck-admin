@@ -225,6 +225,7 @@ Environment variables (or `server/.env`):
 | `DEMO_MODE` | `false` | show demo accounts on login |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | |
+| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never); behind a proxy on a public address, raise it or set `0` |
 | `SINGLE_LOGIN` | `false` | new sign-in ends other sessions |
 | `SCHEDULER` | `true` | run cron jobs in this process |
 | `QUEUE_WORKERS` | `4` | `0` = leave queue to other instances |

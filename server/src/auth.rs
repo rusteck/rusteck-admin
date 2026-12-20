@@ -22,6 +22,15 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Does the work of [`verify_password`] for a user that doesn't exist, so the time a failed login
+/// takes doesn't tell which usernames do. Always `false`.
+pub fn verify_password_dummy(password: &str) -> bool {
+    static DUMMY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| hash_password("no such user").expect("hash a dummy password"));
+    let _ = verify_password(password, &DUMMY);
+    false
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: i64,
