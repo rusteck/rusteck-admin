@@ -10,6 +10,10 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 - README screenshots (`docs/screenshots/`, English and Chinese) reshot on the current UI, now repeatable with `cd web && pnpm screenshots` (Playwright on the installed Chrome; steps in `docs/release.zh-CN.md`); `role-permissions.png` now shows a role's permission dialog instead of the APIs page
 
+### Fixed
+
+- Web: collapsing the sidebar left each menu label squeezed into the icon column, wrapped one character per line (权限管理 stacked as 权/管), and the logo text clipped beside the mark. The collapsed sidebar now shows centred icons only, with the title in a tooltip; groups open their pages in a flyout on hover or click (nested groups as submenus) and stay highlighted while one of their pages is open; the logo shows only its mark. Labels stay on one line and fade while the width animates instead of reflowing. The mix-mode rail wraps English titles between words instead of mid-word and opens a flyout when collapsed. The collapsed state now really survives a reload (it was saved in a cookie that nothing read). On phones the sidebar is a full drawer that closes once a page is chosen. Menus with no known icon show their first letter instead of an empty circle, and the seeded Departments / Positions icons (`Network`, `Briefcase`) are now in the icon set
+
 ## [0.1.3] — 2026-12-20
 
 ### Added
