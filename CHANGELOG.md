@@ -6,13 +6,28 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Page tabs can be reordered by dragging (all tab styles and layout modes): the mouse needs 6 px of travel before a drag starts, so clicking still switches tabs and the close button and middle click still close them; touch starts a drag after a 200 ms hold, so swiping still scrolls the bar; with the keyboard, Space picks up the focused tab, the left and right arrow keys move it, Space drops it and Escape cancels (announced to screen readers in both languages). The bar scrolls by itself when a tab is dragged to its edge, and the new order is kept for the browser tab's session like the tabs themselves. Uses `@dnd-kit/core` + `@dnd-kit/sortable` (+16 kB gzip)
+- Page tabs: right-click adds Close to the left, Pin / Unpin, Maximize content and Open in new window. Pinned tabs stay first, show an unpin button instead of close, are skipped by Close others / to the left / to the right / all and by middle click, are saved with the tabs for the browser tab's session, and dragging keeps each tab inside its group (pinned or not). Pins are the user's own in the browser; a menu-level default (`affix`) is not part of this
+- Page tabs: the chevron at the end of the bar opens a searchable list of every open tab (icon, pinned mark, current one ticked) followed by the close actions
+- Maximize content: a button on the tab bar and an item in the tab menu hide the sidebar and header so the page fills the window; Escape (or the button) restores it. Not saved across reloads
+- Browser tab titles read `{page} - {site name}` (sign-in, setup and forgot-password pages too) instead of always `rusteck admin`; a page can name its own tab and browser tab with `useTabTitle('Edit Alice')` (`web/src/lib/tab-title.ts`)
+
 ### Changed
 
 - README screenshots (`docs/screenshots/`, English and Chinese) reshot on the current UI, now repeatable with `cd web && pnpm screenshots` (Playwright on the installed Chrome; steps in `docs/release.zh-CN.md`); `role-permissions.png` now shows a role's permission dialog instead of the APIs page
+- A page tab shows its title as a tooltip only when the label is cut off; it used to repeat the visible title on every hover
 
 ### Fixed
 
 - Web: collapsing the sidebar left each menu label squeezed into the icon column, wrapped one character per line (权限管理 stacked as 权/管), and the logo text clipped beside the mark. The collapsed sidebar now shows centred icons only, with the title in a tooltip; groups open their pages in a flyout on hover or click (nested groups as submenus) and stay highlighted while one of their pages is open; the logo shows only its mark. Labels stay on one line and fade while the width animates instead of reflowing. The mix-mode rail wraps English titles between words instead of mid-word and opens a flyout when collapsed. The collapsed state now really survives a reload (it was saved in a cookie that nothing read). On phones the sidebar is a full drawer that closes once a page is chosen. Menus with no known icon show their first letter instead of an empty circle, and the seeded Departments / Positions icons (`Network`, `Briefcase`) are now in the icon set
+- Chinese screens showed the menus Departments and Positions and the buttons Export, Import, Destroy, Run, Upload, Rename, Resolve, Revoke, Import package and Download package in English; a web test now fails when a title seeded by the server (`server/src/**/*.rs`) has no Chinese translation
+- Refresh on a page tab refetched every cached query, so kept-alive pages and the header reloaded too; it now refetches only the queries of the refreshed page, which keeps showing its data meanwhile
+- Page tabs that overflow the bar: a vertical mouse wheel scrolls them sideways, the cut-off edges fade, and the current tab scrolls back into view when the window narrows; the chevron button was labelled "Close all" though it held several actions
+- The search button showed `⌘K` on Windows and Linux too; it shows `Ctrl K` there
+- After the session expired (or any sign-out by a 401), signing in again went to the home page; it now returns to the page the user was on (`/login?redirect=…`, followed only for paths on the same site)
+- The accent colors in Interface settings were labelled with their internal keys (`blue`, `violet`) in both languages
 
 ## [0.1.3] — 2026-12-20
 

@@ -183,8 +183,8 @@ export function SettingsSheet() {
                     <button
                       key={accent}
                       type="button"
-                      aria-label={accent}
-                      title={accent}
+                      aria-label={s.accents[accent]}
+                      title={s.accents[accent]}
                       onClick={() => set({ accent })}
                       className="flex size-8 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition hover:scale-110 data-[active=true]:ring-2 data-[active=true]:ring-foreground/40 dark:data-[accent=neutral]:border"
                       data-active={settings.accent === accent}

@@ -1,12 +1,16 @@
+import { Minimize2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { DynamicPage } from '@/components/dynamic-page'
+import { Button } from '@/components/ui/button'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { flattenMenus, isPage, useMyMenus } from '@/lib/queries'
 import { type PageAnimation, useSettings } from '@/stores/settings'
 import { useTabs } from '@/stores/tabs'
-import { useSite } from '@/lib/site'
+import { menuTitle, useT } from '@/i18n'
+import { useDocumentTitle, useSite } from '@/lib/site'
+import { useEscapeRestores, useMaximized } from '@/stores/layout'
 import { activeRoot, MIX_RAIL_WIDTH, visible } from '@/lib/menus'
 import { AppSidebar, MixSidebar } from './app-sidebar'
 import { Header } from './header'
@@ -41,6 +45,15 @@ function useKeptPages(pathname: string) {
   return next
 }
 
+/** Browser tab title for the current page: its own title (useTabTitle), else its menu's. */
+function usePageTitle(pathname: string) {
+  const t = useT()
+  const { data: menus } = useMyMenus()
+  const custom = useTabs((s) => s.titles[pathname])
+  const menu = flattenMenus(menus ?? []).find((m) => m.path === pathname && isPage(m))
+  useDocumentTitle(custom ?? (menu ? menuTitle(t, menu.title) : undefined))
+}
+
 const ANIMATIONS: Record<PageAnimation, string> = {
   'fade-slide': 'animate-in fade-in-0 slide-in-from-bottom-1 duration-300',
   fade: 'animate-in fade-in-0 duration-300',
@@ -67,18 +80,36 @@ export function AppLayout() {
   const refreshKeys = useTabs((s) => s.refreshKeys)
   const refreshKey = refreshKeys[pathname] ?? 0
   const kept = useKeptPages(pathname)
+  const t = useT()
+  const maximized = useMaximized((s) => s.maximized)
+  const setMaximized = useMaximized((s) => s.setMaximized)
   useTrackTabs()
+  usePageTitle(pathname)
+  useEscapeRestores()
   const widths = layoutMode === 'mix' ? { '--sidebar-width': '18rem', '--sidebar-width-icon': MIX_RAIL_WIDTH } : undefined
 
   return (
     <SidebarProvider style={widths as React.CSSProperties}>
-      <ModeSidebar />
+      {!maximized && <ModeSidebar />}
       <Watermark />
       <SidebarInset className="min-w-0">
-        <div className="sticky top-0 z-20 bg-background">
-          <Header />
+        <div className="sticky top-0 z-20 bg-background" data-maximized={maximized || undefined}>
+          {!maximized && <Header />}
           {showTabs && <TabsBar />}
         </div>
+        {/* Without the tab bar its restore button is gone: offer one over the page. */}
+        {maximized && !showTabs && (
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className="fixed top-2 right-2 z-30 shadow-sm"
+            onClick={() => setMaximized(false)}
+            aria-label={t.layout.tabs.restore}
+            title={t.layout.tabs.restore}
+          >
+            <Minimize2 />
+          </Button>
+        )}
         <main className="flex-1 p-4 md:p-6">
           {kept.map((path) => (
             <div key={`${path}#${refreshKeys[path] ?? 0}`} hidden={path !== pathname}>
