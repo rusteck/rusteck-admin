@@ -17,7 +17,7 @@ A public demo on a small Linux VPS: visitors sign in with published accounts and
 The Chinese guide is the complete one (risk list, step-by-step server hardening, troubleshooting); this page is the
 short version.
 
-> **Image version**: the demo relies on the server's `DEMO_MODE` write guard and `DEMO_ACCOUNTS` (see CHANGELOG).
+> **Image version**: 0.1.3 or later. The demo relies on the server's `DEMO_MODE` write guard and `DEMO_ACCOUNTS` (see CHANGELOG).
 > Older images refuse nothing; `reset.sh` detects that and stops.
 
 ## What `DEMO_MODE` does
@@ -50,7 +50,7 @@ short version.
    cp .env.example .env && chmod 600 .env
    for k in POSTGRES_PASSWORD JWT_SECRET SETUP_TOKEN; do sed -i "s/^$k=.*/$k=$(openssl rand -hex 32)/" .env; done
    ```
-   Then set `DEMO_DOMAIN`, `CADDY_TLS` (your email), `RUSTECK_VERSION` (e.g. `0.1.2`, never `latest`) and
+   Then set `DEMO_DOMAIN`, `CADDY_TLS` (your email), `RUSTECK_VERSION` (at least `0.1.3`, never `latest`) and
    `DEMO_ADMIN_PASSWORD` (public; ≥ 8 characters, not `123456`, no `,` `$` quotes backslashes or spaces).
 6. **First start**: `./reset.sh`. Since 0.1.1 every API answers 403 until setup is done; the script finishes setup
    inside the container with `SETUP_TOKEN` (renaming `admin` to `DEMO_ADMIN_USER` with `DEMO_ADMIN_PASSWORD`, keeping
@@ -62,7 +62,7 @@ short version.
    journalctl -u rusteck-demo-reset -n 50
    ```
    Or cron: `0 4 * * * /opt/rusteck-demo/reset.sh >> /opt/rusteck-demo/reset.log 2>&1`.
-8. **Upgrade**: `./update.sh 0.1.3` (pulls the tag first, edits `.env`, resets). Roll back the same way.
+8. **Upgrade**: `./update.sh 0.1.4` (pulls the tag first, edits `.env`, resets). Roll back the same way.
 9. **Logs**: `docker compose logs -f admin`, `docker compose logs -f caddy` (JSON access log), `docker stats`,
    `journalctl -u rusteck-demo-reset`.
 10. **Backups**: none needed — the data is thrown away every day. Keep a copy of `.env` in a password manager.
