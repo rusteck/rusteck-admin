@@ -4,21 +4,18 @@ import { Link, useLocation } from 'react-router'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuButton,
-  SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarRail,
+  SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import { menuTitle, useT } from '@/i18n'
 import { useSite } from '@/lib/site'
 import { MenuIcon } from '@/lib/icons'
 import { isExternal, menuHref, useMyMenus } from '@/lib/queries'
+import { activeRoot, menuLink, visible } from '@/lib/menus'
 import type { MenuNode } from '@/lib/types'
 import { useSettings } from '@/stores/settings'
+import { cn } from '@/lib/utils'
 
-const visible = (nodes: MenuNode[]) => nodes.filter((n) => !n.hidden)
 
-/** In-app route, or a new browser tab for external links. */
-function menuLink(node: MenuNode) {
-  return isExternal(node) ? <a href={node.link!} target="_blank" rel="noreferrer" /> : <Link to={menuHref(node)} />
-}
 
 function ExternalMark({ node }: { node: MenuNode }) {
   return isExternal(node) ? <ExternalLink className="ml-auto size-3.5! opacity-50" /> : null
@@ -74,43 +71,150 @@ function NavGroup({ node, items, pathname }: { node: MenuNode; items: MenuNode[]
   )
 }
 
-export function AppSidebar() {
+/** Mark and site name, for the header when there is no sidebar. */
+export function SiteLogo({ className }: { className?: string }) {
+  const site = useSite()
+  return (
+    <Link to="/" className={cn('flex min-w-0 shrink-0 items-center gap-2 rounded-lg pr-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50', className)}>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <Hexagon className="size-4" />
+      </span>
+      <span className="max-w-40 truncate text-base font-bold">{site.name}</span>
+    </Link>
+  )
+}
+
+function SidebarLogo() {
   const site = useSite()
   const t = useT()
-  const { pathname } = useLocation()
-  const { data: menus, isLoading } = useMyMenus()
-  const variant = useSettings((s) => s.sidebarVariant)
   return (
-    <Sidebar collapsible="icon" variant={variant}>
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link to="/" />}>
-              <div className="flex aspect-square size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <Hexagon className="size-5" />
-              </div>
-              <div className="grid flex-1 gap-0.5 text-left leading-tight">
-                <span className="truncate text-lg font-bold">{site.name}</span>
-                <span className="truncate text-xs text-muted-foreground">{t.auth.title}</span>
-              </div>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
+    <SidebarHeader>
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton size="lg" render={<Link to="/" />}>
+            <div className="flex aspect-square size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+              <Hexagon className="size-5" />
+            </div>
+            <div className="grid flex-1 gap-0.5 text-left leading-tight">
+              <span className="truncate text-lg font-bold">{site.name}</span>
+              <span className="truncate text-xs text-muted-foreground">{t.auth.title}</span>
+            </div>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarHeader>
+  )
+}
+
+function NavTree({ nodes, loading, pathname }: { nodes: MenuNode[]; loading: boolean; pathname: string }) {
+  return (
+    <SidebarGroup>
+      {/* Remounted once the menus arrive, so they fade in where the placeholders were. */}
+      <SidebarMenu key={loading ? 'loading' : 'ready'} className={loading ? undefined : 'reveal'}>
+        {loading && Array.from({ length: 5 }, (_, i) => <SidebarMenuSkeleton key={i} showIcon />)}
+        {visible(nodes).map((node) => (
+          <NavItem key={node.id} node={node} pathname={pathname} />
+        ))}
+      </SidebarMenu>
+    </SidebarGroup>
+  )
+}
+
+function useSidebarLook() {
+  const variant = useSettings((s) => s.sidebarVariant)
+  const inverted = useSettings((s) => s.sidebarInverted)
+  // `dark` on the sidebar alone swaps its colors (index.css scopes the theme variables by class);
+  // the text color is set again here, since the outer element resolved it with the light ones.
+  return { variant, className: inverted ? 'dark text-sidebar-foreground' : undefined }
+}
+
+function VersionFooter() {
+  return (
+    <SidebarFooter className="px-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
+      rusteck v{__APP_VERSION__}
+    </SidebarFooter>
+  )
+}
+
+/**
+ * The menu tree. In top-mix mode `root` limits it to one top-level menu's pages (the header
+ * lists the top-level menus); on phones it is always the whole tree, in a drawer.
+ */
+export function AppSidebar({ root }: { root?: MenuNode | null }) {
+  const { pathname } = useLocation()
+  const { data: menus = [], isLoading } = useMyMenus()
+  const look = useSidebarLook()
+  const nodes = root === undefined ? menus : root ? (visible(root.children).length ? root.children : [root]) : []
+  return (
+    <Sidebar collapsible="icon" {...look}>
+      <SidebarLogo />
       <SidebarContent>
-        <SidebarGroup>
-          {/* Remounted once the menus arrive, so they fade in where the placeholders were. */}
-          <SidebarMenu key={isLoading ? 'loading' : 'ready'} className={isLoading ? undefined : 'reveal'}>
-            {isLoading && Array.from({ length: 5 }, (_, i) => <SidebarMenuSkeleton key={i} showIcon />)}
-            {visible(menus ?? []).map((node) => (
-              <NavItem key={node.id} node={node} pathname={pathname} />
-            ))}
-          </SidebarMenu>
-        </SidebarGroup>
+        <NavTree nodes={nodes} loading={isLoading} pathname={pathname} />
       </SidebarContent>
-      <SidebarFooter className="px-4 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-        rusteck v{__APP_VERSION__}
-      </SidebarFooter>
+      <VersionFooter />
+      <SidebarRail />
+    </Sidebar>
+  )
+}
+
+/** Mix mode: top-level menus in a narrow column, the chosen one's pages beside it. */
+export function MixSidebar() {
+  const t = useT()
+  const { pathname } = useLocation()
+  const { data: menus = [], isLoading } = useMyMenus()
+  const look = useSidebarLook()
+  const roots = visible(menus)
+  const active = activeRoot(roots, pathname)
+  // A pick holds until the user navigates; then the menu of the page they reached takes over.
+  const [picked, setPicked] = useState<{ id: number; at: string } | null>(null)
+  const chosen = roots.find((r) => r.id === (picked?.at === pathname ? picked.id : active?.id)) ?? roots[0]
+  const site = useSite()
+  // Choosing a group while collapsed opens the sidebar, or its pages would stay out of sight.
+  const { setOpen } = useSidebar()
+  return (
+    <Sidebar collapsible="icon" {...look}>
+      <div className="flex h-full min-h-0">
+        <nav aria-label={t.layout.menu} className="flex w-(--sidebar-width-icon) shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-sidebar-border py-3 [scrollbar-width:none]">
+          <Link to="/" aria-label={site.name} className="mb-2 flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <Hexagon className="size-5" />
+          </Link>
+          {isLoading && Array.from({ length: 5 }, (_, i) => <div key={i} className="skeleton-in size-14 rounded-lg bg-sidebar-accent" />)}
+          {roots.map((root) => {
+            const title = menuTitle(t, root.title)
+            const isLeaf = visible(root.children).length === 0
+            const cls = cn(
+              'flex w-16 shrink-0 flex-col items-center gap-1 rounded-lg px-1 py-2 text-[11px] leading-tight text-sidebar-foreground/80 transition-colors outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring',
+              (root.id === chosen?.id || root.id === active?.id) && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
+              root.id === active?.id && '[&_svg]:text-sidebar-primary',
+            )
+            const body = (
+              <>
+                <MenuIcon name={root.icon} className="size-5" />
+                <span className="line-clamp-2 w-full text-center break-all">{title}</span>
+              </>
+            )
+            if (isLeaf) {
+              return isExternal(root)
+                ? <a key={root.id} href={root.link!} target="_blank" rel="noreferrer" title={title} className={cls}>{body}</a>
+                : <Link key={root.id} to={menuHref(root)} title={title} className={cls} onClick={() => setPicked(null)}>{body}</Link>
+            }
+            return (
+              <button key={root.id} type="button" title={title} className={cls} aria-expanded={root.id === chosen?.id} onClick={() => { setPicked({ id: root.id, at: pathname }); setOpen(true) }}>
+                {body}
+              </button>
+            )
+          })}
+        </nav>
+        <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+          <div className="flex h-16 shrink-0 items-center px-4 text-base font-semibold">
+            <span className="truncate">{chosen ? menuTitle(t, chosen.title) : site.name}</span>
+          </div>
+          <SidebarContent>
+            {chosen && <NavTree nodes={visible(chosen.children).length ? chosen.children : [chosen]} loading={false} pathname={pathname} />}
+          </SidebarContent>
+          <VersionFooter />
+        </div>
+      </div>
       <SidebarRail />
     </Sidebar>
   )
