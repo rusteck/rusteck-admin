@@ -39,6 +39,18 @@ Rust 生态里长期缺少一套「权限、菜单、代码生成、插件、租
 | 更新日志 | [CHANGELOG.md](CHANGELOG.md) |
 | 安全说明 | [SECURITY.md](SECURITY.md) |
 
+## 在线演示
+
+> 即将上线——以下为占位，上线后填写（[部署方式](docs/demo-site.zh-CN.md)）。
+
+| | |
+|---|---|
+| 地址 | `https://<演示站域名>` |
+| 超级管理员 | `admin` / `<演示密码>` |
+| 普通用户 | `demo` / `123456` |
+
+数据每天北京时间 04:00 清空重置，请勿填写真实信息；演示站关闭了上传、系统设置和修改上述账号等操作。
+
 ## 一分钟试用
 
 > 更细的分步说明（Docker / 本地开发 / 生产）见 **[使用步骤](docs/getting-started.zh-CN.md)**。
@@ -160,7 +172,8 @@ STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-
 | `REDIS_URL` | 多实例时共享验证码、失败次数与配置失效 |
 | `STORAGE` / `S3_*` | `s3` 时使用任意 S3 兼容存储 |
 | `SMTP_*` | 邮件找回密码 |
-| `DEMO_MODE` | 登录页展示演示账号 |
+| `DEMO_MODE` | 公开演示站：登录页展示 `DEMO_ACCOUNTS`，并拦截上传、系统设置、API token、邮件 / AI、修改公开账号等写操作；见 [demo-site.zh-CN.md](docs/demo-site.zh-CN.md) |
+| `DEMO_ACCOUNTS` | `用户名:密码,…`，演示站登录页公开的账号 |
 | `QUEUE_WORKERS` | 本进程后台任务并发；`0` 表示本机不跑队列 |
 | `CODEGEN_ROOT` | 代码生成写入仓库根；**仅开发环境** |
 | `SETUP_TOKEN` | 初始化向导令牌；不设则启动时随机打印 |

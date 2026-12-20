@@ -35,7 +35,8 @@ services:
     ports:
       - "8080:8080"
     environment:
-      DEMO_MODE: "true"
+      # No DEMO_MODE here: it is for public demo sites (deploy/demo/) and turns off uploads,
+      # system settings and more. This local try-out keeps every feature.
       # Leave JWT_SECRET unset: the server picks a random secret per start (forges are useless).
       # For any shared host, set a long random value: openssl rand -hex 32
     volumes:

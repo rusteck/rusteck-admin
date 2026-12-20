@@ -36,10 +36,14 @@ git push origin v0.1.0
 
 ## 演示站建议环境变量
 
+完整方案（Compose + Caddy + 每晚重置）见 [demo-site.zh-CN.md](demo-site.zh-CN.md) 与 `deploy/demo/`；发版后把 `deploy/demo/.env` 的 `RUSTECK_VERSION` 改到新版本（`./update.sh <X.Y.Z>`）。
+
 ```bash
-DEMO_MODE=true
+DEMO_MODE=true                 # 拦截改公开账号、系统设置、上传、API token、邮件 / AI 等写操作
+DEMO_ACCOUNTS=admin:<公开密码>,demo:123456   # 登录页展示，且这些账号不能被改密 / 删除
 JWT_SECRET=<长随机>
 DATABASE_URL=postgres://…
-SETUP_TOKEN=<仅运维可知，或初始化完成后不再需要>
-# 不要设置 CODEGEN_ROOT
+SETUP_TOKEN=<仅运维可知，reset.sh 用它自动完成初始化>
+MAX_LOGIN_FAILURES=0           # 公开账号不按用户名锁定（仍按 IP 限制）
+# 不要设置 CODEGEN_ROOT、SMTP_*、ANTHROPIC_API_KEY / OPENAI_API_KEY
 ```
