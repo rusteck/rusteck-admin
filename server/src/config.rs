@@ -66,6 +66,7 @@ fn security_from_env() -> crate::security::Security {
             None => defaults.captcha_after_failures,
         },
         max_login_failures: parse("MAX_LOGIN_FAILURES").unwrap_or(defaults.max_login_failures),
+        max_ip_login_failures: parse("MAX_IP_LOGIN_FAILURES").unwrap_or(defaults.max_ip_login_failures),
         lockout: parse("LOGIN_LOCKOUT_MINUTES")
             .map_or(defaults.lockout, |m: u64| std::time::Duration::from_secs(m * 60)),
         single_login: parse("SINGLE_LOGIN").unwrap_or(defaults.single_login),
