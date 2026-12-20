@@ -14,6 +14,11 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 - A page tab shows its title as a tooltip only when the label is cut off; it used to repeat the visible title on every hover
 
+### Fixed
+
+- The `/setup?token=…` link in the server log percent-encodes the token, so a Render-generated (base64) `SETUP_TOKEN` containing `+` or `/` works from the link; `SETUP_TOKEN` is trimmed, so a pasted trailing space or newline no longer makes every token wrong
+- Getting started (Render): the token must equal `SETUP_TOKEN` exactly, and a changed value needs **Save and deploy**
+
 ## [0.1.3] — 2026-12-20
 
 ### Added
