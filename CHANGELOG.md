@@ -12,6 +12,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - Completing setup deletes all API tokens and bumps every user's `token_version`
 - Startup refuses known insecure `JWT_SECRET` placeholders (`change-me`, demo Compose secret, …) and secrets shorter than 16 characters; demo Compose leaves the secret unset so a random one is generated
 - `GET /api/metrics` is permission-checked (no longer public); roles that can open server monitor inherit it via `grant:metrics`
+- Login lockout counts failures atomically (concurrent guesses could all read the same count and get past `MAX_LOGIN_FAILURES` and the captcha); failed logins are also limited per client address (`MAX_IP_LOGIN_FAILURES`, default 50 per lockout window, keyed on the socket peer or the proxy-appended `X-Forwarded-For` hop so a forged header doesn't reset it); unknown usernames get a dummy Argon2 check so response time no longer reveals which accounts exist
 
 ## [0.1.0] — 2026-12-17
 

@@ -22,6 +22,10 @@ pub struct Security {
     pub captcha_after_failures: Option<u32>,
     /// Lock a username for [`Security::lockout`] after this many failures (0 = never).
     pub max_login_failures: u32,
+    /// Refuse logins from one address (see `ClientInfo::limit_key`) for [`Security::lockout`] after
+    /// this many failures across all usernames (0 = never). Bounds guessing and how many accounts
+    /// one address can lock.
+    pub max_ip_login_failures: u32,
     pub lockout: Duration,
     /// A new login ends the user's other sessions.
     pub single_login: bool,
@@ -32,6 +36,7 @@ impl Default for Security {
         Self {
             captcha_after_failures: Some(3),
             max_login_failures: 10,
+            max_ip_login_failures: 50,
             lockout: Duration::from_secs(15 * 60),
             single_login: false,
         }
@@ -82,14 +87,6 @@ pub struct ResetCode {
     pub code: String,
     pub user_id: i64,
     pub attempts: u8,
-}
-
-/// Failed logins of a username since `since` (Unix seconds). The window length is the lockout
-/// setting at the time of reading, so changing it applies at once.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-pub struct LoginFailures {
-    pub count: u32,
-    pub since: i64,
 }
 
 /// Per-instance caches of what every request reads. Entries live at most a minute; a change

@@ -90,6 +90,136 @@ async fn lockout_after_max_failures() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
+async fn app_with(security: rusteck_server::security::Security, redis_url: Option<String>) -> axum::Router {
+    let settings = rusteck_server::Settings { security, redis_url, ..test_settings() };
+    rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap()
+}
+
+/// A login as it arrives over the network: from socket address `peer`, maybe with `X-Forwarded-For`.
+async fn login_from(
+    app: &axum::Router,
+    peer: &str,
+    xff: Option<&str>,
+    user: &str,
+    password: &str,
+) -> (StatusCode, Value) {
+    use axum::{body::Body, extract::ConnectInfo, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let mut req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(std::net::SocketAddr::new(peer.parse().unwrap(), 40000)));
+    if let Some(v) = xff {
+        req = req.header("x-forwarded-for", v);
+    }
+    let body = Body::from(json!({"username": user, "password": password}).to_string());
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+/// Fires `n` wrong-password logins at once; returns how many were answered 400 and 429.
+async fn concurrent_failures(app: &axum::Router, n: usize, user: impl Fn(usize) -> String) -> (usize, usize) {
+    let tasks: Vec<_> = (0..n)
+        .map(|i| {
+            let (app, user) = (app.clone(), user(i));
+            tokio::spawn(async move { login_from(&app, "203.0.113.50", None, &user, "wrong").await.0 })
+        })
+        .collect();
+    let statuses: Vec<StatusCode> = futures::future::join_all(tasks).await.into_iter().map(Result::unwrap).collect();
+    let count = |s| statuses.iter().filter(|&&x| x == s).count();
+    assert_eq!(count(StatusCode::BAD_REQUEST) + count(StatusCode::TOO_MANY_REQUESTS), n, "{statuses:?}");
+    (count(StatusCode::BAD_REQUEST), count(StatusCode::TOO_MANY_REQUESTS))
+}
+
+fn security(max_user: u32, max_ip: u32) -> rusteck_server::security::Security {
+    rusteck_server::security::Security {
+        captcha_after_failures: None,
+        max_login_failures: max_user,
+        max_ip_login_failures: max_ip,
+        ..Default::default()
+    }
+}
+
+/// Concurrent guesses each take their own count: no more than the limit get a password check.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_failures_lock_exactly_at_the_limit() {
+    let app = app_with(security(5, 0), None).await;
+    assert_eq!(concurrent_failures(&app, 20, |_| "demo".into()).await, (5, 15));
+    let (status, body) = login_from(&app, "203.0.113.51", None, "demo", "123456").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    // Locked answers didn't pile up as failures on other usernames.
+    login(&app, "admin").await;
+}
+
+/// Same through Redis (`TEST_REDIS_URL`), where several instances share the counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_failures_lock_exactly_at_the_limit_with_redis() {
+    let Ok(redis_url) = std::env::var("TEST_REDIS_URL") else { return };
+    let app = app_with(security(5, 0), Some(redis_url)).await;
+    // A fresh (unknown) username so reruns against the same Redis start from zero; unknown names
+    // count like known ones.
+    let name = format!("race{}", uuid::Uuid::new_v4().simple());
+    assert_eq!(concurrent_failures(&app, 20, |_| name.clone()).await, (5, 15));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failures_are_limited_per_address() {
+    let app = app_with(security(100, 3), None).await;
+    // Different usernames, from one direct client that forges X-Forwarded-For each time.
+    for i in 0..3 {
+        let (status, _) = login_from(&app, "203.0.113.5", Some(&format!("9.9.9.{i}")), &format!("u{i}"), "x").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, body) = login_from(&app, "203.0.113.5", Some("9.9.9.99"), "demo", "123456").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["msg"], "too many failed logins from this address; try again in 15 minutes");
+    let (status, _) = login_from(&app, "203.0.113.6", None, "demo", "123456").await;
+    assert_eq!(status, StatusCode::OK, "other addresses are unaffected");
+
+    // Behind a reverse proxy (private peer) the hop it appended counts; prepended ones are ignored.
+    for i in 0..3 {
+        let xff = format!("6.6.6.{i}, 198.51.100.7");
+        assert_eq!(login_from(&app, "10.0.0.2", Some(&xff), &format!("p{i}"), "x").await.0, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = login_from(&app, "10.0.0.2", Some("1.1.1.1, 198.51.100.7"), "demo", "123456").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, _) = login_from(&app, "10.0.0.2", Some("198.51.100.8"), "demo", "123456").await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Concurrent guesses from one address can't overshoot either.
+    let app = app_with(security(100, 3), None).await;
+    assert_eq!(concurrent_failures(&app, 12, |i| format!("c{i}")).await, (3, 9));
+}
+
+/// An unknown username is hashed like a wrong password, so timing doesn't reveal which exist.
+#[tokio::test]
+async fn unknown_usernames_cost_a_password_check() {
+    let app = app_with(security(0, 0), None).await;
+    let time = |user: &'static str| {
+        let app = app.clone();
+        async move {
+            let start = std::time::Instant::now();
+            assert_eq!(login_from(&app, "203.0.113.7", None, user, "wrong").await.0, StatusCode::BAD_REQUEST);
+            start.elapsed()
+        }
+    };
+    time("demo").await; // warm up (the dummy hash is made on first use)
+    time("nobody").await;
+    let (mut known, mut unknown) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        known.push(time("demo").await);
+        unknown.push(time("nobody").await);
+    }
+    known.sort_unstable();
+    unknown.sort_unstable();
+    // Without the dummy check an unknown name skips Argon2 and answers many times faster.
+    assert!(unknown[2] * 3 >= known[2], "unknown {:?} vs known {:?}", unknown[2], known[2]);
+}
+
 /// What was mailed, once there is any: mail goes through the task queue.
 async fn mailed(mailer: &rusteck_server::mail::Mailer) -> Vec<rusteck_server::mail::Sent> {
     for _ in 0..100 {
