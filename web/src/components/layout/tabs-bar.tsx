@@ -222,7 +222,8 @@ function TabList({ icons }: { icons: Map<string, string | null | undefined> }) {
         <ChevronDown />
       </PopoverTrigger>
       <PopoverContent align="end" className="w-64 p-0">
-        <Command>
+        {/* Opens on the current tab, scrolled into view in a long list. */}
+        <Command defaultValue={`tab:${pathname}`}>
           <CommandInput placeholder={tt.search} aria-label={tt.search} />
           <CommandList>
             <CommandEmpty>{tt.noResults}</CommandEmpty>
