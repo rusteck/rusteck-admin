@@ -9,6 +9,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `scripts/bench.sh` benchmarked `/api/metrics` anonymously, which since it became permission-checked only timed the 401 path; it now takes `BENCH_TOKEN` (API token or JWT) or signs in once with `BENCH_USER`/`BENCH_PASSWORD` (no retries, so it can't trip the login lockout), checks every endpoint answers 200 before loading it, and skips auth-only endpoints with a notice when it has no token
+- The web build bundled `src/pages/system/settings.test.tsx` (with testing-library, ~508 KB) because the dynamic page glob also matched test files, and a menu whose `component` pointed at it could load it; the glob now leaves out `*.test.tsx`, `*.spec.tsx`, `__tests__/` and `__mocks__/`, and CI fails when `dist/assets` contains a test chunk or testing-library code (`pnpm check:dist`)
 
 ## [0.1.1] — 2026-12-20
 
