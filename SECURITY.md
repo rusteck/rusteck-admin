@@ -4,12 +4,19 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.1   | Yes       |
-| 0.1.0   | No — upgrade to 0.1.1 |
+| 0.1.2   | Yes       |
+| 0.1.1   | No — upgrade to 0.1.2 |
+| 0.1.0   | No — upgrade to 0.1.2 |
+
+## Known issues fixed in 0.1.2
+
+**0.1.1 deployments that use Redis should upgrade to 0.1.2.** 0.1.1 is affected by the following availability issue (see the [0.1.2 changelog](CHANGELOG.md#012--2026-12-20)):
+
+- **Concurrent logins could answer 500** — Argon2 password checks ran on the async worker threads, so a burst of logins (failed ones and unknown usernames included) stalled the runtime and in-flight Redis calls timed out, failing unrelated requests with 500. Exposure is a denial of service, not an auth bypass: no data is exposed and no check is skipped. 0.1.2 runs hashing on the blocking pool, at most one per CPU at a time. Without Redis the stall still slows other requests under a login burst, so upgrading is recommended for every 0.1.1 deployment
 
 ## Known issues fixed in 0.1.1
 
-**All 0.1.0 deployments should upgrade to 0.1.1.** 0.1.0 is affected by the following (see the [0.1.1 changelog](CHANGELOG.md#011--2026-12-20)):
+**All 0.1.0 deployments should upgrade (to 0.1.2, which includes these fixes).** 0.1.0 is affected by the following (see the [0.1.1 changelog](CHANGELOG.md#011--2026-12-20)):
 
 - **Login before setup** — while the first-run wizard was still pending, the seeded `admin` / `demo` accounts could log in, reset passwords and call the API with the default passwords, bypassing `SETUP_TOKEN`. API tokens issued before setup also stayed valid afterwards. 0.1.1 refuses login and API auth until setup completes, and completing setup revokes all API tokens and existing sessions
 - **Weak `JWT_SECRET` accepted** — known placeholders (`change-me`, the demo Compose secret) and short secrets were accepted, letting anyone who knew them forge tokens. 0.1.1 refuses them at startup
