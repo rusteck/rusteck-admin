@@ -1,6 +1,11 @@
+import {
+  type Announcements, closestCenter, DndContext, type DragEndEvent, KeyboardSensor, type Modifier, MouseSensor, type MouseSensorOptions,
+  type ScreenReaderInstructions, TouchSensor, type UniqueIdentifier, useSensor, useSensors,
+} from '@dnd-kit/core'
+import { horizontalListSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRightToLine, ChevronDown, RotateCw, X, XCircle } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { type MouseEvent, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import {
@@ -9,7 +14,7 @@ import {
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { menuTitle, useT } from '@/i18n'
+import { fmt, menuTitle, useT } from '@/i18n'
 import { MenuIcon } from '@/lib/icons'
 import { flattenMenus, useMyMenus } from '@/lib/queries'
 import { cn } from '@/lib/utils'
@@ -44,6 +49,27 @@ function useTabActions(path: string) {
   }
 }
 
+/** MouseSensor that only drags with the left button (middle click closes a tab). */
+class LeftMouseSensor extends MouseSensor {
+  static activators = [{
+    eventName: 'onMouseDown' as const,
+    handler: (event: MouseEvent, options: MouseSensorOptions) =>
+      event.nativeEvent.button === 0 && MouseSensor.activators[0].handler(event, options),
+  }]
+}
+
+/** Tabs only slide sideways while dragged. */
+const horizontalOnly: Modifier = ({ transform }) => ({ ...transform, y: 0 })
+
+/**
+ * Pointer travel before a press turns into a drag, so clicks (switch tab) and the close button
+ * keep working. Touch waits for a short hold instead, so swiping still scrolls the bar.
+ */
+const MOUSE_DRAG = { distance: 6 }
+const TOUCH_DRAG = { delay: 200, tolerance: 8 }
+/** Space picks up / drops, arrows move, Escape cancels; Enter stays "switch to this tab". */
+const KEYBOARD_CODES = { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Tab'] }
+
 function TabItem({ path, title, icon, active }: { path: string; title: string; icon?: string | null; active: boolean }) {
   const t = useT()
   const navigate = useNavigate()
@@ -52,6 +78,11 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
   const go = () => navigate(path + search)
   const button = useSettings((s) => s.tabStyle) === 'button'
   const ref = useRef<HTMLDivElement>(null)
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: path })
+  // The full title as a tooltip only when the label is cut off; otherwise it just repeats the tab.
+  const [clipped, setClipped] = useState(false)
+  const label = useRef<HTMLSpanElement>(null)
+  const measure = () => setClipped(!!label.current && label.current.scrollWidth > label.current.clientWidth)
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
@@ -60,17 +91,27 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
       <ContextMenuTrigger
         render={
           <div
-            ref={ref}
+            ref={(node) => {
+              ref.current = node
+              setNodeRef(node)
+            }}
+            {...listeners}
+            aria-describedby={attributes['aria-describedby']}
             role="tab"
             tabIndex={0}
             aria-selected={active}
-            title={menuTitle(t, title)}
+            title={clipped ? menuTitle(t, title) : undefined}
+            onPointerEnter={measure}
             onClick={go}
-            onKeyDown={(e) => e.key === 'Enter' && go()}
+            onKeyDown={(e) => {
+              listeners?.onKeyDown?.(e)
+              if (e.key === 'Enter') go()
+            }}
+            style={{ transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined, transition }}
             // Middle click closes, as in a browser.
             onAuxClick={(e) => e.button === 1 && actions.close()}
             className={cn(
-              'group relative flex shrink-0 cursor-pointer items-center gap-2 border text-sm transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              'group relative flex shrink-0 cursor-pointer touch-manipulation items-center gap-2 border text-sm transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
               button
                 ? cn('h-8 rounded-md px-3', active
                   ? 'border-primary/30 bg-primary/10 font-medium text-primary'
@@ -78,18 +119,22 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
                 : cn('-mb-px h-9 rounded-t-lg border-b-0 px-3.5', active
                   ? 'border-border bg-background font-medium text-foreground before:absolute before:inset-x-3 before:top-0 before:h-0.5 before:rounded-full before:bg-primary'
                   : 'border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground'),
+              isDragging && cn('z-10 cursor-grabbing shadow-md', !button && 'bg-background'),
             )}
           />
         }
       >
         <MenuIcon name={icon} className={cn('size-4 shrink-0', active ? 'text-primary' : 'opacity-70')} />
-        <span className="max-w-36 truncate">{menuTitle(t, title)}</span>
+        <span ref={label} className="max-w-36 truncate">{menuTitle(t, title)}</span>
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation()
             actions.close()
           }}
+          // A press on the close button never starts a drag.
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
           aria-label={t.layout.tabs.close}
           className={cn(
             '-mr-1 flex size-4 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/10 hover:text-foreground',
@@ -121,6 +166,26 @@ export function TabsBar() {
   const tabs = useTabs((s) => s.tabs)
   const actions = useTabActions(pathname)
   const button = useSettings((s) => s.tabStyle) === 'button'
+  const move = useTabs((s) => s.move)
+  const sensors = useSensors(
+    useSensor(LeftMouseSensor, { activationConstraint: MOUSE_DRAG }),
+    useSensor(TouchSensor, { activationConstraint: TOUCH_DRAG }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: KEYBOARD_CODES }),
+  )
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over) move(String(active.id), String(over.id))
+  }
+  const name = (id: UniqueIdentifier) => menuTitle(t, tabs.find((tab) => tab.path === id)?.title ?? String(id))
+  const tt = t.layout.tabs
+  const accessibility = {
+    screenReaderInstructions: { draggable: tt.dragHint },
+    announcements: {
+      onDragStart: ({ active }) => fmt(tt.dragStart, { title: name(active.id) }),
+      onDragOver: ({ active, over }) => (over ? fmt(tt.dragOver, { title: name(active.id), target: name(over.id) }) : undefined),
+      onDragEnd: ({ active }) => fmt(tt.dragEnd, { title: name(active.id) }),
+      onDragCancel: ({ active }) => fmt(tt.dragCancel, { title: name(active.id) }),
+    },
+  } satisfies { screenReaderInstructions: ScreenReaderInstructions; announcements: Announcements }
   const { data: menus = [], isSuccess, isPlaceholderData } = useMyMenus()
   const icons = new Map(flattenMenus(menus).map((m) => [m.path, m.icon]))
   // Pages removed from the menu (or no longer granted) leave no stale tab behind.
@@ -133,9 +198,13 @@ export function TabsBar() {
   return (
     <div className={cn('flex shrink-0 gap-1 border-b px-2', button ? 'h-11 items-center bg-background' : 'h-10 items-end bg-muted/40')}>
       <div role="tablist" className={cn('flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]', button ? 'items-center gap-1.5 py-1' : 'items-end gap-0.5 pt-1.5')}>
-        {tabs.map((tab) => (
-          <TabItem key={tab.path} path={tab.path} title={tab.title} icon={icons.get(tab.path)} active={tab.path === pathname} />
-        ))}
+        <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[horizontalOnly]} accessibility={accessibility} onDragEnd={onDragEnd}>
+          <SortableContext items={tabs.map((tab) => tab.path)} strategy={horizontalListSortingStrategy}>
+            {tabs.map((tab) => (
+              <TabItem key={tab.path} path={tab.path} title={tab.title} icon={icons.get(tab.path)} active={tab.path === pathname} />
+            ))}
+          </SortableContext>
+        </DndContext>
       </div>
       <div className="flex h-full items-center gap-0.5">
       <Button variant="ghost" size="icon-sm" onClick={actions.refresh} aria-label={t.layout.tabs.refresh}>

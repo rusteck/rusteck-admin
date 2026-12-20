@@ -102,6 +102,11 @@ export const zhCN: Messages = {
       closeOthers: '关闭其他',
       closeRight: '关闭右侧',
       closeAll: '全部关闭',
+      dragHint: '按空格键拿起标签，用左右方向键移动，再按空格键放下，按 Esc 取消。',
+      dragStart: '已拿起标签 {title}',
+      dragOver: '标签 {title} 移到了 {target} 的位置',
+      dragEnd: '标签 {title} 已放下',
+      dragCancel: '已取消移动标签 {title}',
     },
   },
   settings: {

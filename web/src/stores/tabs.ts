@@ -9,6 +9,19 @@ export interface PageTab {
   search?: string
 }
 
+/**
+ * `tabs` with the tab at path `from` moved to where the tab at path `to` is (the tabs between
+ * shift over, as in a drag). Unknown paths or `from === to` return `tabs` unchanged.
+ */
+export function moveTab(tabs: PageTab[], from: string, to: string): PageTab[] {
+  const i = tabs.findIndex((t) => t.path === from)
+  const j = tabs.findIndex((t) => t.path === to)
+  if (i === -1 || j === -1 || i === j) return tabs
+  const next = [...tabs]
+  next.splice(j, 0, ...next.splice(i, 1))
+  return next
+}
+
 interface TabsState {
   tabs: PageTab[]
   /** Bumped to remount a page ("Refresh" on its tab). */
@@ -17,6 +30,8 @@ interface TabsState {
   /** Removes tabs; returns the path to show if the active one was closed. */
   close: (paths: string[], active: string) => string | null
   refresh: (path: string) => void
+  /** Drag-sorting: moves the tab at `from` to the place of the tab at `to`. */
+  move: (from: string, to: string) => void
 }
 
 export const useTabs = create<TabsState>()(
@@ -42,6 +57,11 @@ export const useTabs = create<TabsState>()(
         const index = tabs.findIndex((t) => t.path === active)
         return (remaining[Math.min(index, remaining.length) - 1] ?? remaining[0])?.path ?? '/'
       },
+      move: (from, to) =>
+        set((s) => {
+          const tabs = moveTab(s.tabs, from, to)
+          return tabs === s.tabs ? s : { tabs }
+        }),
       refresh: (path) => set((s) => ({ refreshKeys: { ...s.refreshKeys, [path]: (s.refreshKeys[path] ?? 0) + 1 } })),
     }),
     {
