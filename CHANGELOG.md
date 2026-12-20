@@ -12,6 +12,19 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - The web build bundled `src/pages/system/settings.test.tsx` (with testing-library, ~508 KB) because the dynamic page glob also matched test files, and a menu whose `component` pointed at it could load it; the glob now leaves out `*.test.tsx`, `*.spec.tsx`, `__tests__/` and `__mocks__/`, and CI fails when `dist/assets` contains a test chunk or testing-library code (`pnpm check:dist`)
 - Concurrent logins could answer 500: Argon2 password checks (and hashing on password change/reset, user create/import, setup) ran on the async worker threads, so a burst of logins (every failed one costs a check, unknown usernames too since 0.1.1) stalled the runtime and in-flight Redis calls hit redis-rs's 500 ms response timeout; hashing now runs on the blocking pool, at most one per CPU at a time, so other requests and Redis replies keep flowing
 
+### Added
+
+- `deploy/demo/`: a public demo site for a small VPS — Compose with the pinned GHCR image, Postgres, optional Redis and Caddy (automatic HTTPS, domain from `.env`), memory limits for a 2 GB machine, `reset.sh` (unattended nightly wipe: drop and recreate the database, clear files, finish setup with `SETUP_TOKEN`, check the published accounts sign in), `update.sh <version>` and a systemd timer; guide in `docs/demo-site.zh-CN.md` / `docs/demo-site.md`, README has a "Live demo" placeholder
+- `DEMO_ACCOUNTS=user:password,…`: the accounts a demo's login page shows (`GET /api/auth/options` → `demo_accounts`); the page used to hard-code `admin / 123456`, which stopped working once setup (required since 0.1.1) replaced that password
+
+### Changed
+
+- The root `docker-compose.yml` `--profile demo` no longer sets `DEMO_MODE`, so the local try-out keeps uploads and settings
+
+### Security
+
+- `DEMO_MODE` only changed the login page, so on a public demo any visitor signed in as the published admin could change its password or disable it and lock everyone else out, switch on single sign-in or a one-failure lockout, upload files served from the demo's domain, or issue API tokens. With `DEMO_MODE` on, the server now refuses system settings, uploads (media, chunked, avatar), API tokens, test mail, AI generation, bundle import and codegen/plugin writes for everyone, and password/profile changes, edits, disabling and deletion of the `DEMO_ACCOUNTS` users (also through `/api/mcp`); everyday CRUD stays open and is wiped by the nightly reset
+
 ## [0.1.1] — 2026-12-20
 
 ### Security
