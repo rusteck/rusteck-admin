@@ -1,19 +1,10 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { zhCN } from './zh-CN'
 
 // Menu and button titles are stored in English and translated by looking them up in
 // `menus` (see menuTitle). A title the seed adds without an entry there shows in English
 // on a Chinese screen, so every title the server seeds must have one.
-const SERVER = path.resolve(import.meta.dirname, '../../../server/src')
-
-function rustFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const full = path.join(dir, name)
-    return statSync(full).isDirectory() ? rustFiles(full) : name.endsWith('.rs') ? [full] : []
-  })
-}
+const SERVER_SOURCES = import.meta.glob<string>('../../../server/src/**/*.rs', { query: '?raw', import: 'default', eager: true })
 
 /** Titles in `page(parent, title, …)` calls, `(title, "perm:code")` buttons and MENU_GROUPS. */
 function seededTitles(source: string): string[] {
@@ -27,7 +18,7 @@ function seededTitles(source: string): string[] {
 }
 
 describe('seeded menu titles', () => {
-  const titles = rustFiles(SERVER).flatMap((f) => seededTitles(readFileSync(f, 'utf8')))
+  const titles = Object.values(SERVER_SOURCES).flatMap(seededTitles)
 
   it('are found in the server sources', () => {
     // Guards the parser: if the seed's shape changes, this fails instead of passing on nothing.
