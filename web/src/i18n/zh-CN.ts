@@ -117,6 +117,7 @@ export const zhCN: Messages = {
     dark: '深色',
     system: '跟随系统',
     color: '主题色',
+    accents: { neutral: '中性', blue: '蓝色', green: '绿色', violet: '紫色', orange: '橙色', rose: '玫红' },
     size: '界面大小',
     compact: '紧凑',
     standard: '标准',
