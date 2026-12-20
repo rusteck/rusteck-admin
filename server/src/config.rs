@@ -133,9 +133,11 @@ impl Config {
                     std::process::exit(2)
                 }),
                 setup_token: Some(
+                    // Trimmed like the token typed into the wizard, so a pasted trailing newline still matches.
                     env::var("SETUP_TOKEN")
                         .ok()
-                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.trim().to_owned())
+                        .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| random_secret()[..32].to_owned()),
                 ),
                 complete_setup: false,
