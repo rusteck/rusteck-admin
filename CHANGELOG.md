@@ -11,21 +11,18 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - Release tags `vX.Y.Z` publish a multi-arch image (linux/amd64 + linux/arm64, built on native runners) to `ghcr.io/rusteck/rusteck-admin`, tagged `X.Y.Z`, `X.Y`, `latest` (not for pre-releases) and `sha-<commit>`, with OCI labels and a build provenance attestation; an existing tag can be published by hand (`workflow_dispatch`)
 - CI builds the Docker image on every pull request (amd64, not pushed, GHA layer cache) and checks the container answers `/api/healthz`, so a broken Dockerfile shows up before a release
 - One-click Render deploy: `render.yaml` Blueprint (GHCR image + free PostgreSQL, generated `JWT_SECRET` / `SETUP_TOKEN`) and a Deploy to Render button; README and getting-started document the GHCR image and the Render free-plan limits
-
-### Fixed
-
-- `scripts/bench.sh` benchmarked `/api/metrics` anonymously, which since it became permission-checked only timed the 401 path; it now takes `BENCH_TOKEN` (API token or JWT) or signs in once with `BENCH_USER`/`BENCH_PASSWORD` (no retries, so it can't trip the login lockout), checks every endpoint answers 200 before loading it, and skips auth-only endpoints with a notice when it has no token
-- The web build bundled `src/pages/system/settings.test.tsx` (with testing-library, ~508 KB) because the dynamic page glob also matched test files, and a menu whose `component` pointed at it could load it; the glob now leaves out `*.test.tsx`, `*.spec.tsx`, `__tests__/` and `__mocks__/`, and CI fails when `dist/assets` contains a test chunk or testing-library code (`pnpm check:dist`)
-- Concurrent logins could answer 500: Argon2 password checks (and hashing on password change/reset, user create/import, setup) ran on the async worker threads, so a burst of logins (every failed one costs a check, unknown usernames too since 0.1.1) stalled the runtime and in-flight Redis calls hit redis-rs's 500 ms response timeout; hashing now runs on the blocking pool, at most one per CPU at a time, so other requests and Redis replies keep flowing
-
-### Added
-
 - `deploy/demo/`: a public demo site for a small VPS — Compose with the pinned GHCR image, Postgres, optional Redis and Caddy (automatic HTTPS, domain from `.env`), memory limits for a 2 GB machine, `reset.sh` (unattended nightly wipe: drop and recreate the database, clear files, finish setup with `SETUP_TOKEN`, check the published accounts sign in), `update.sh <version>` and a systemd timer; guide in `docs/demo-site.zh-CN.md` / `docs/demo-site.md`, README has a "Live demo" placeholder
 - `DEMO_ACCOUNTS=user:password,…`: the accounts a demo's login page shows (`GET /api/auth/options` → `demo_accounts`); the page used to hard-code `admin / 123456`, which stopped working once setup (required since 0.1.1) replaced that password
 
 ### Changed
 
 - The root `docker-compose.yml` `--profile demo` no longer sets `DEMO_MODE`, so the local try-out keeps uploads and settings
+
+### Fixed
+
+- `scripts/bench.sh` benchmarked `/api/metrics` anonymously, which since it became permission-checked only timed the 401 path; it now takes `BENCH_TOKEN` (API token or JWT) or signs in once with `BENCH_USER`/`BENCH_PASSWORD` (no retries, so it can't trip the login lockout), checks every endpoint answers 200 before loading it, and skips auth-only endpoints with a notice when it has no token
+- The web build bundled `src/pages/system/settings.test.tsx` (with testing-library, ~508 KB) because the dynamic page glob also matched test files, and a menu whose `component` pointed at it could load it; the glob now leaves out `*.test.tsx`, `*.spec.tsx`, `__tests__/` and `__mocks__/`, and CI fails when `dist/assets` contains a test chunk or testing-library code (`pnpm check:dist`)
+- Concurrent logins could answer 500: Argon2 password checks (and hashing on password change/reset, user create/import, setup) ran on the async worker threads, so a burst of logins (every failed one costs a check, unknown usernames too since 0.1.1) stalled the runtime and in-flight Redis calls hit redis-rs's 500 ms response timeout; hashing now runs on the blocking pool, at most one per CPU at a time, so other requests and Redis replies keep flowing
 
 ### Security
 
