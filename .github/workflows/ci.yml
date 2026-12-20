@@ -95,3 +95,35 @@ jobs:
       - run: pnpm build
       # Test files must never reach the production bundle (a page glob once shipped settings.test.tsx).
       - run: pnpm check:dist
+
+  # The release image must keep building: compile the Dockerfile (amd64 only, nothing pushed)
+  # and check the container answers /api/healthz. Runs on main too, so its layer cache
+  # (scope ci-amd64) is there for pull requests and for the release workflow to reuse.
+  docker:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: rusteck-admin:ci
+          cache-from: type=gha,scope=ci-amd64
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=ci-amd64,mode=max' || '' }}
+      - name: Smoke test
+        run: |
+          docker run -d --name admin -p 8080:8080 rusteck-admin:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/healthz; then
+              curl -fsS -o /dev/null http://127.0.0.1:8080/
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs admin
+          exit 1
