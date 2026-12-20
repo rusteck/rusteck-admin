@@ -116,6 +116,9 @@ impl Config {
                 codegen_root: std::env::var("CODEGEN_ROOT").ok().filter(|s| !s.is_empty()).map(Into::into),
                 // Unset: a fresh one per start, printed in the log while setup is pending.
                 demo: var("DEMO_MODE").is_some_and(|v| v == "true" || v == "1"),
+                demo_accounts: var("DEMO_ACCOUNTS")
+                    .map(|v| crate::state::DemoAccount::parse_list(&v))
+                    .unwrap_or_default(),
                 redis_url: var("REDIS_URL"),
                 ai: crate::ai::Ai::from_env()
                     .unwrap_or_else(|e| {

@@ -62,8 +62,11 @@ pub struct Settings {
     /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
     /// Outgoing mail; `None` turns off what needs it (password reset).
     pub mailer: Option<Arc<mail::Mailer>>,
-    /// A public demo: the login page shows the demo accounts.
+    /// A public demo: the login page shows the demo accounts, and writes that would lock other
+    /// visitors out or reach outside the server are refused (see [`middleware::demo`]).
     pub demo: bool,
+    /// Accounts published on a demo's login page (`DEMO_ACCOUNTS`); they can't be changed there.
+    pub demo_accounts: Vec<state::DemoAccount>,
     pub setup_token: Option<String>,
     /// Redis for state shared between instances (`REDIS_URL`); `None` keeps it in memory.
     pub redis_url: Option<String>,
@@ -93,6 +96,7 @@ impl Default for Settings {
             mailer: None,
             ai: None,
             demo: false,
+            demo_accounts: Vec::new(),
             setup_token: None,
             redis_url: None,
             databases: Default::default(),
@@ -119,6 +123,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         setup_token,
         mailer,
         demo,
+        demo_accounts,
         redis_url,
         databases,
         ai,
@@ -196,6 +201,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(setup_pending)),
         mailer,
         demo,
+        demo_accounts: Arc::new(if demo { demo_accounts } else { Vec::new() }),
         ai,
         app: Arc::new(OnceLock::new()),
     };

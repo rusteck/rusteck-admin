@@ -39,6 +39,18 @@ The Rust ecosystem still lacks a **batteries-included admin scaffold**: auth, me
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Security | [SECURITY.md](SECURITY.md) |
 
+## Live demo
+
+> Coming soon — placeholders until the demo site is up ([how it is hosted](docs/demo-site.md)).
+
+| | |
+|---|---|
+| URL | `https://<demo-domain>` |
+| Super Admin | `admin` / `<demo-password>` |
+| Limited user | `demo` / `123456` |
+
+Data is wiped every night (04:00 UTC+8); please don't enter real information. Uploads, system settings and changes to these accounts are disabled there.
+
 ## Try it in one minute
 
 > Full steps (Docker / local / production): **[getting-started.md](docs/getting-started.md)**.
@@ -222,7 +234,8 @@ Environment variables (or `server/.env`):
 | `S3_PUBLIC_URL` | – | CDN / public bucket base URL |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` | – / by security / `starttls` | password-reset mail |
 | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | – | |
-| `DEMO_MODE` | `false` | show demo accounts on login |
+| `DEMO_MODE` | `false` | public demo: show `DEMO_ACCOUNTS` on login and refuse risky writes (uploads, system settings, API tokens, mail/AI, changing the published accounts); see [demo-site.md](docs/demo-site.md) |
+| `DEMO_ACCOUNTS` | – | `user:password,…` published on a demo's login page |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | |
 | `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never); behind a proxy on a public address, raise it or set `0` |

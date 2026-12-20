@@ -205,6 +205,8 @@ pub struct LoginOptions {
     pub password_reset: bool,
     /// A public demo (`DEMO_MODE`): show the demo accounts.
     pub demo: bool,
+    /// The accounts to show (`DEMO_ACCOUNTS`); empty unless `demo`.
+    pub demo_accounts: Vec<crate::state::DemoAccount>,
 }
 
 /// What the login form should show
@@ -214,6 +216,7 @@ async fn login_options(State(state): State<AppState>) -> ApiResult<LoginOptions>
         captcha_always: state.security().captcha_after_failures == Some(0),
         password_reset: state.mailer.is_some(),
         demo: state.demo,
+        demo_accounts: state.demo_accounts.as_ref().clone(),
     })
 }
 

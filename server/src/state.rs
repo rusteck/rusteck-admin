@@ -46,9 +46,31 @@ pub struct AppState {
     pub setup_pending: Arc<AtomicBool>,
     pub mailer: Option<Arc<crate::mail::Mailer>>,
     pub demo: bool,
+    /// Published demo accounts (empty unless `demo`).
+    pub demo_accounts: Arc<Vec<DemoAccount>>,
     pub ai: Option<Arc<crate::ai::Ai>>,
     /// The whole app, set once built: the MCP endpoint dispatches tool calls through it.
     pub app: Arc<OnceLock<axum::Router>>,
+}
+
+/// An account a public demo shows on its login page (`DEMO_ACCOUNTS=user:password,…`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+pub struct DemoAccount {
+    pub username: String,
+    pub password: String,
+}
+
+impl DemoAccount {
+    /// `admin:secret,demo:123456` → accounts; entries without `:` or a name are skipped.
+    pub fn parse_list(raw: &str) -> Vec<Self> {
+        raw.split(',')
+            .filter_map(|entry| {
+                let (user, password) = entry.trim().split_once(':')?;
+                let user = user.trim();
+                (!user.is_empty()).then(|| Self { username: user.to_owned(), password: password.to_owned() })
+            })
+            .collect()
+    }
 }
 
 impl AppState {
