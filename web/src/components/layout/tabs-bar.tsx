@@ -13,6 +13,7 @@ import { menuTitle, useT } from '@/i18n'
 import { MenuIcon } from '@/lib/icons'
 import { flattenMenus, useMyMenus } from '@/lib/queries'
 import { cn } from '@/lib/utils'
+import { useSettings } from '@/stores/settings'
 import { useTabs } from '@/stores/tabs'
 
 /** Actions shared by a tab's context menu and the bar's overflow menu. */
@@ -49,6 +50,7 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
   const actions = useTabActions(path)
   const search = useTabs((s) => s.tabs.find((tab) => tab.path === path)?.search ?? '')
   const go = () => navigate(path + search)
+  const button = useSettings((s) => s.tabStyle) === 'button'
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (active) ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -68,10 +70,14 @@ function TabItem({ path, title, icon, active }: { path: string; title: string; i
             // Middle click closes, as in a browser.
             onAuxClick={(e) => e.button === 1 && actions.close()}
             className={cn(
-              'group relative -mb-px flex h-9 shrink-0 cursor-pointer items-center gap-2 rounded-t-lg border border-b-0 px-3.5 text-sm transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-              active
-                ? 'border-border bg-background font-medium text-foreground before:absolute before:inset-x-3 before:top-0 before:h-0.5 before:rounded-full before:bg-primary'
-                : 'border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground',
+              'group relative flex shrink-0 cursor-pointer items-center gap-2 border text-sm transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              button
+                ? cn('h-8 rounded-md px-3', active
+                  ? 'border-primary/30 bg-primary/10 font-medium text-primary'
+                  : 'border-border bg-background text-muted-foreground hover:border-primary/30 hover:text-foreground')
+                : cn('-mb-px h-9 rounded-t-lg border-b-0 px-3.5', active
+                  ? 'border-border bg-background font-medium text-foreground before:absolute before:inset-x-3 before:top-0 before:h-0.5 before:rounded-full before:bg-primary'
+                  : 'border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground'),
             )}
           />
         }
@@ -114,6 +120,7 @@ export function TabsBar() {
   const { pathname } = useLocation()
   const tabs = useTabs((s) => s.tabs)
   const actions = useTabActions(pathname)
+  const button = useSettings((s) => s.tabStyle) === 'button'
   const { data: menus = [], isSuccess, isPlaceholderData } = useMyMenus()
   const icons = new Map(flattenMenus(menus).map((m) => [m.path, m.icon]))
   // Pages removed from the menu (or no longer granted) leave no stale tab behind.
@@ -124,8 +131,8 @@ export function TabsBar() {
     if (stale.length) useTabs.getState().close(stale.map((t) => t.path), pathname)
   }, [isSuccess, isPlaceholderData, menus, pathname])
   return (
-    <div className="flex h-10 shrink-0 items-end gap-1 border-b bg-muted/40 px-2">
-      <div role="tablist" className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto pt-1.5 [scrollbar-width:none]">
+    <div className={cn('flex shrink-0 gap-1 border-b px-2', button ? 'h-11 items-center bg-background' : 'h-10 items-end bg-muted/40')}>
+      <div role="tablist" className={cn('flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]', button ? 'items-center gap-1.5 py-1' : 'items-end gap-0.5 pt-1.5')}>
         {tabs.map((tab) => (
           <TabItem key={tab.path} path={tab.path} title={tab.title} icon={icons.get(tab.path)} active={tab.path === pathname} />
         ))}

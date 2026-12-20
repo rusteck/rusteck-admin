@@ -25,6 +25,9 @@ import { CommandSearch } from './command-search'
 import { NotificationBell } from './notification-bell'
 import { ProgressBar } from './progress-bar'
 import { SettingsSheet } from './settings-sheet'
+import { SiteLogo } from './app-sidebar'
+import { TopNav } from './top-nav'
+import { cn } from '@/lib/utils'
 
 /** Titles of the menus leading to `pathname`, root first. */
 function trail(nodes: MenuNode[], pathname: string): string[] {
@@ -188,14 +191,19 @@ function UserMenu() {
 
 export function Header() {
   const showBreadcrumb = useSettings((s) => s.showBreadcrumb)
+  const mode = useSettings((s) => s.layoutMode)
+  // Menus in the header replace the breadcrumb; phones keep the drawer instead.
+  const top = mode === 'horizontal' || mode === 'top-mix'
   return (
     <header className="relative flex h-16 shrink-0 items-center gap-2 border-b bg-background/80 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <SidebarTrigger />
+      <SidebarTrigger className={mode === 'horizontal' ? 'md:hidden' : undefined} />
+      {mode === 'horizontal' && <SiteLogo className="hidden md:flex" />}
+      {top && <TopNav full={mode === 'horizontal'} className="hidden md:flex" />}
       {showBreadcrumb && (
-        <>
+        <div className={cn('flex min-w-0 items-center', top && 'md:hidden')}>
           <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
           <Crumbs />
-        </>
+        </div>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <CommandSearch />
