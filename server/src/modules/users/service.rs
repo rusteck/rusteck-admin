@@ -137,9 +137,15 @@ async fn ensure_org_refs<C: ConnectionTrait>(
     Ok(())
 }
 
-/// Replaces a user's roles; they must belong to the user's tenant.
-async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, tenant: i64, role_ids: &[i64]) -> Result<(), AppError> {
-    user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(user_id)).exec(db).await?;
+/// Replaces a user's roles; they must belong to the user's tenant, and the caller must be allowed
+/// to hand out (or take away) every role that changes ([`scope::tenant::ensure_may_assign`]).
+async fn set_roles<C: ConnectionTrait>(
+    db: &C,
+    current: &CurrentUser,
+    user_id: i64,
+    tenant: i64,
+    role_ids: &[i64],
+) -> Result<(), AppError> {
     if !role_ids.is_empty() {
         let existing = role::Entity::find()
             .filter(role::Column::Id.is_in(role_ids.to_vec()))
@@ -149,6 +155,23 @@ async fn set_roles<C: ConnectionTrait>(db: &C, user_id: i64, tenant: i64, role_i
         if existing as usize != role_ids.len() {
             return Err(AppError::bad_request("unknown role id"));
         }
+    }
+    let held: Vec<i64> = user_role::Entity::find()
+        .filter(user_role::Column::UserId.eq(user_id))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|l| l.role_id)
+        .collect();
+    let changed: Vec<i64> = role_ids
+        .iter()
+        .filter(|r| !held.contains(r))
+        .chain(held.iter().filter(|r| !role_ids.contains(r)))
+        .copied()
+        .collect();
+    scope::tenant::ensure_may_assign(db, current, &changed).await?;
+    user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(user_id)).exec(db).await?;
+    if !role_ids.is_empty() {
         user_role::Entity::insert_many(
             role_ids.iter().map(|&role_id| user_role::ActiveModel { user_id: Set(user_id), role_id: Set(role_id) }),
         )
@@ -198,13 +221,14 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
     }
     .insert(&txn)
     .await?;
-    set_roles(&txn, created.id, tenant, &role_ids).await?;
+    set_roles(&txn, current, created.id, tenant, &role_ids).await?;
     txn.commit().await?;
     Ok(created.id)
 }
 
 pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: UpdateUserReq) -> Result<(), AppError> {
     let u = query::ensure_user(&state.db, current, id).await?;
+    scope::tenant::ensure_not_admin_account(&state.db, current, &[id]).await?;
     if id == current.id && !req.enabled {
         return Err(AppError::bad_request("you cannot disable your own account"));
     }
@@ -223,7 +247,7 @@ pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: Updat
     am.position_id = Set(req.position_id);
     am.updated_at = Set(Utc::now().into());
     am.update(&txn).await?;
-    set_roles(&txn, id, tenant, &role_ids).await?;
+    set_roles(&txn, current, id, tenant, &role_ids).await?;
     txn.commit().await?;
     Ok(())
 }
@@ -233,6 +257,7 @@ pub async fn delete_one(state: &AppState, current: &CurrentUser, id: i64) -> Res
         return Err(AppError::bad_request("you cannot delete your own account"));
     }
     query::ensure_users(&state.db, current, &[id]).await?;
+    scope::tenant::ensure_not_admin_account(&state.db, current, &[id]).await?;
     let txn = state.db.begin().await?;
     user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(id)).exec(&txn).await?;
     let res = user::Entity::delete_by_id(id).exec(&txn).await?;
@@ -248,6 +273,7 @@ pub async fn delete_many(state: &AppState, current: &CurrentUser, ids: Vec<i64>)
         return Err(AppError::bad_request("no ids given"));
     }
     query::ensure_users(&state.db, current, &ids).await?;
+    scope::tenant::ensure_not_admin_account(&state.db, current, &ids).await?;
     if ids.contains(&current.id) {
         return Err(AppError::bad_request("you cannot delete your own account"));
     }
@@ -269,6 +295,7 @@ pub async fn reset_password(
         return Err(AppError::bad_request("password must be at least 6 characters"));
     }
     let u = query::ensure_user(&state.db, current, id).await?;
+    scope::tenant::ensure_not_admin_account(&state.db, current, &[id]).await?;
     let mut am = u.into_active_model();
     am.password = Set(hash_password(password)?);
     am.updated_at = Set(Utc::now().into());
@@ -280,6 +307,7 @@ pub async fn set_status(state: &AppState, current: &CurrentUser, req: UsersStatu
         return Err(AppError::bad_request("no ids given"));
     }
     query::ensure_users(&state.db, current, &req.ids).await?;
+    scope::tenant::ensure_not_admin_account(&state.db, current, &req.ids).await?;
     if !req.enabled && req.ids.contains(&current.id) {
         return Err(AppError::bad_request("you cannot disable your own account"));
     }
@@ -377,6 +405,10 @@ pub async fn import(state: &AppState, current: &CurrentUser, bytes: &[u8]) -> Re
         }
         role_ids.sort_unstable();
         role_ids.dedup();
+        if let Err(e) = scope::tenant::ensure_may_assign(&state.db, current, &role_ids).await {
+            result.errors.push(fail(format!("{username}: {e}")));
+            continue;
+        }
         let enabled = !matches!(get("enabled").to_lowercase().as_str(), "no" | "false" | "0" | "否" | "禁用");
         let nickname = Some(get("nickname")).filter(|n| !n.is_empty()).unwrap_or_else(|| username.clone());
         let now = Utc::now();
@@ -399,7 +431,7 @@ pub async fn import(state: &AppState, current: &CurrentUser, bytes: &[u8]) -> Re
         }
         .insert(&txn)
         .await?;
-        set_roles(&txn, created.id, tenant, &role_ids).await?;
+        set_roles(&txn, current, created.id, tenant, &role_ids).await?;
         txn.commit().await?;
         result.created += 1;
     }
