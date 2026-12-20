@@ -6,6 +6,10 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- README screenshots (`docs/screenshots/`, English and Chinese) reshot on the current UI, now repeatable with `cd web && pnpm screenshots` (Playwright on the installed Chrome; steps in `docs/release.zh-CN.md`); `role-permissions.png` now shows a role's permission dialog instead of the APIs page
+
 ## [0.1.3] — 2026-12-20
 
 ### Added
