@@ -6,6 +6,12 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Release tags `vX.Y.Z` publish a multi-arch image (linux/amd64 + linux/arm64, built on native runners) to `ghcr.io/rusteck/rusteck-admin`, tagged `X.Y.Z`, `X.Y`, `latest` (not for pre-releases) and `sha-<commit>`, with OCI labels and a build provenance attestation; an existing tag can be published by hand (`workflow_dispatch`)
+- CI builds the Docker image on every pull request (amd64, not pushed, GHA layer cache) and checks the container answers `/api/healthz`, so a broken Dockerfile shows up before a release
+- One-click Render deploy: `render.yaml` Blueprint (GHCR image + free PostgreSQL, generated `JWT_SECRET` / `SETUP_TOKEN`) and a Deploy to Render button; README and getting-started document the GHCR image and the Render free-plan limits
+
 ### Fixed
 
 - `scripts/bench.sh` benchmarked `/api/metrics` anonymously, which since it became permission-checked only timed the 401 path; it now takes `BENCH_TOKEN` (API token or JWT) or signs in once with `BENCH_USER`/`BENCH_PASSWORD` (no retries, so it can't trip the login lockout), checks every endpoint answers 200 before loading it, and skips auth-only endpoints with a notice when it has no token
