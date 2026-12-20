@@ -1,6 +1,6 @@
 [package]
 name = "rusteck-server"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "Rust + shadcn/ui admin scaffold (RBAC, dynamic menus, API permissions)"

@@ -4,7 +4,20 @@
 
 | Version | Supported |
 |---------|-----------|
-| 0.1.x   | Yes       |
+| 0.1.1   | Yes       |
+| 0.1.0   | No — upgrade to 0.1.1 |
+
+## Known issues fixed in 0.1.1
+
+**All 0.1.0 deployments should upgrade to 0.1.1.** 0.1.0 is affected by the following (see the [0.1.1 changelog](CHANGELOG.md#011--2026-12-20)):
+
+- **Login before setup** — while the first-run wizard was still pending, the seeded `admin` / `demo` accounts could log in, reset passwords and call the API with the default passwords, bypassing `SETUP_TOKEN`. API tokens issued before setup also stayed valid afterwards. 0.1.1 refuses login and API auth until setup completes, and completing setup revokes all API tokens and existing sessions
+- **Weak `JWT_SECRET` accepted** — known placeholders (`change-me`, the demo Compose secret) and short secrets were accepted, letting anyone who knew them forge tokens. 0.1.1 refuses them at startup
+- **`GET /api/metrics` was public** — anyone could read server metrics without authentication. 0.1.1 requires a token with that API permission
+- **Privilege escalation by platform non-admins** — a platform user who could manage users, roles or permissions could grant menus/APIs or assign roles (including the platform `admin` role) beyond what they held, and could edit, reset the password of, disable or delete admin accounts. 0.1.1 limits non-admins to the permissions their own roles hold
+- **Login lockout bypass and user enumeration** — concurrent login attempts could get past `MAX_LOGIN_FAILURES` and the captcha because failures were not counted atomically, there was no per-address limit, and response time revealed whether a username existed. 0.1.1 counts failures atomically, adds `MAX_IP_LOGIN_FAILURES`, and makes unknown usernames take the same time
+
+After upgrading, rotate `JWT_SECRET` if it was a placeholder, and review users, roles and API tokens for changes you did not make.
 
 ## Reporting a vulnerability
 
