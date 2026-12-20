@@ -8,12 +8,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { fmt, useT } from '@/i18n'
+import { useDocumentTitle } from '@/lib/site'
 import { api } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
 
 /** Password reset: an emailed six-digit code, then a new password. */
 export function ForgotPage() {
   const t = useT()
+  useDocumentTitle(t.forgot.title)
   const f = t.forgot
   const navigate = useNavigate()
   const [email, setEmail] = useState('')

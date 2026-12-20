@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { useT } from '@/i18n'
 import { api, ApiError } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
-import { useSite } from '@/lib/site'
+import { useSite, useDocumentTitle } from '@/lib/site'
 import { useAuth } from '@/stores/auth'
 import { useSetupStatus } from '@/lib/setup'
 import { REDIRECT_PARAM, safeRedirect } from '@/lib/redirect'
@@ -27,6 +27,7 @@ export function LoginPage() {
   const { token, setToken } = useAuth()
   const navigate = useNavigate()
   const site = useSite()
+  useDocumentTitle(t.auth.signIn)
   // Where the user was when the session ended (only paths inside the app; see safeRedirect).
   const [params] = useSearchParams()
   const back = safeRedirect(params.get(REDIRECT_PARAM)) ?? '/'
