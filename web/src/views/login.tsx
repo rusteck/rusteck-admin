@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Hexagon, RotateCw } from 'lucide-react'
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,9 +10,10 @@ import { Label } from '@/components/ui/label'
 import { useT } from '@/i18n'
 import { api, ApiError } from '@/lib/api'
 import { errorMessage } from '@/lib/queries'
-import { useSite } from '@/lib/site'
+import { useSite, useDocumentTitle } from '@/lib/site'
 import { useAuth } from '@/stores/auth'
 import { useSetupStatus } from '@/lib/setup'
+import { REDIRECT_PARAM, safeRedirect } from '@/lib/redirect'
 
 type DemoAccount = { username: string; password: string }
 
@@ -26,6 +27,10 @@ export function LoginPage() {
   const { token, setToken } = useAuth()
   const navigate = useNavigate()
   const site = useSite()
+  useDocumentTitle(t.auth.signIn)
+  // Where the user was when the session ended (only paths inside the app; see safeRedirect).
+  const [params] = useSearchParams()
+  const back = safeRedirect(params.get(REDIRECT_PARAM)) ?? '/'
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [answer, setAnswer] = useState('')
@@ -58,7 +63,7 @@ export function LoginPage() {
       }),
     onSuccess: (data) => {
       setToken(data.token)
-      navigate('/', { replace: true })
+      navigate(back, { replace: true })
     },
     onError: (e) => {
       toast.error(errorMessage(e))
@@ -73,7 +78,7 @@ export function LoginPage() {
 
   const setup = useSetupStatus()
   if (setup.data?.required) return <Navigate to="/setup" replace />
-  if (token) return <Navigate to="/" replace />
+  if (token) return <Navigate to={back} replace />
 
   return (
     <div className="flex min-h-svh items-center justify-center bg-muted/40 p-6">
