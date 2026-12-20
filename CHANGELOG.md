@@ -6,6 +6,8 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] — 2026-12-20
+
 ### Security
 
 - Login, password reset, and authenticated API calls are refused while first-run setup is still pending (default `admin`/`demo` passwords cannot bypass the setup token)
@@ -39,4 +41,6 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/rusteck/rusteck-admin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0
