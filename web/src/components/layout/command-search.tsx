@@ -8,6 +8,7 @@ import {
 import { Kbd } from '@/components/ui/kbd'
 import { menuTitle, useT } from '@/i18n'
 import { MenuIcon } from '@/lib/icons'
+import { modKey } from '@/lib/platform'
 import { isExternal, isPage, menuHref, useMyMenus } from '@/lib/queries'
 import type { MenuNode } from '@/lib/types'
 
@@ -47,7 +48,7 @@ export function CommandSearch() {
       <Button variant="outline" size="sm" className="hidden w-40 justify-start text-muted-foreground md:flex xl:w-52" onClick={() => setOpen(true)}>
         <Search />
         <span className="flex-1 text-left">{t.layout.searchMenus}</span>
-        <Kbd>⌘K</Kbd>
+        <Kbd>{modKey('K')}</Kbd>
       </Button>
       <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setOpen(true)} aria-label={t.layout.searchMenus}>
         <Search />

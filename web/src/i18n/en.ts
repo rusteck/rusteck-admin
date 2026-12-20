@@ -685,6 +685,7 @@ export const en = {
     dark: 'Dark',
     system: 'System',
     color: 'Accent color',
+    accents: { neutral: 'Neutral', blue: 'Blue', green: 'Green', violet: 'Violet', orange: 'Orange', rose: 'Rose' },
     size: 'Interface size',
     compact: 'Compact',
     standard: 'Standard',
