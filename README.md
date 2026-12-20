@@ -4,7 +4,7 @@
 Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, codegen, and multi-tenancy — then ship **one release binary** (API + SPA + Swagger).
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, cod
 
 <p align="center">
   English | <a href="README.zh-CN.md">简体中文</a>
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0">v0.1.0</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3">v0.1.3</a>
   · <a href="docs/getting-started.md">Getting started</a>
 </p>
 
@@ -39,6 +39,18 @@ The Rust ecosystem still lacks a **batteries-included admin scaffold**: auth, me
 | Changelog | [CHANGELOG.md](CHANGELOG.md) |
 | Security | [SECURITY.md](SECURITY.md) |
 
+## Live demo
+
+> Coming soon — placeholders until the demo site is up ([how it is hosted](docs/demo-site.md)).
+
+| | |
+|---|---|
+| URL | `https://<demo-domain>` |
+| Super Admin | `admin` / `<demo-password>` |
+| Limited user | `demo` / `123456` |
+
+Data is wiped every night (04:00 UTC+8); please don't enter real information. Uploads, system settings and changes to these accounts are disabled there.
+
 ## Try it in one minute
 
 > Full steps (Docker / local / production): **[getting-started.md](docs/getting-started.md)**.
@@ -60,6 +72,24 @@ docker compose --profile demo up --build
 | API docs | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > Use a real `JWT_SECRET` on any shared host; prefer PostgreSQL / MySQL in production.
+
+### Prebuilt image (GHCR)
+
+Every release tag publishes `ghcr.io/rusteck/rusteck-admin` (linux/amd64 + linux/arm64; tags `X.Y.Z`, `X.Y`, `latest`, `sha-…`):
+
+```bash
+docker run -d --name rusteck -p 8080:8080 -v rusteck-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" ghcr.io/rusteck/rusteck-admin:latest
+docker logs rusteck 2>&1 | grep setup   # setup token for the wizard
+```
+
+In Compose, replace `build: .` with `image: ghcr.io/rusteck/rusteck-admin:latest`. Pin a version (`:0.1`) for real deploys.
+
+### Deploy to Render
+
+<a href="https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin"><img alt="Deploy to Render" src="https://render.com/images/deploy-to-render-button.svg" /></a>
+
+One click creates the web service (GHCR image) and a free PostgreSQL from [`render.yaml`](render.yaml); `JWT_SECRET` and `SETUP_TOKEN` are generated — read `SETUP_TOKEN` under the service's **Environment** tab to finish the setup wizard. The free plan is for trying it out: the database expires after 30 days, the service sleeps after 15 idle minutes, and local uploads are lost on restart. Details: [getting-started.md](docs/getting-started.md#d-deploy-to-render).
 
 ## 1. Introduction
 
@@ -199,7 +229,7 @@ cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 cd web && pnpm lint && pnpm test && pnpm build
 ```
 
-Latency smoke: `./scripts/bench.sh` — see [docs/benchmark.md](docs/benchmark.md).
+Latency smoke: `./scripts/bench.sh` (set `BENCH_TOKEN` to include auth-only endpoints such as `/api/metrics`) — see [docs/benchmark.md](docs/benchmark.md).
 
 ## 8. Configuration
 
@@ -222,9 +252,11 @@ Environment variables (or `server/.env`):
 | `S3_PUBLIC_URL` | – | CDN / public bucket base URL |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURITY` | – / by security / `starttls` | password-reset mail |
 | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | – | |
-| `DEMO_MODE` | `false` | show demo accounts on login |
+| `DEMO_MODE` | `false` | public demo: show `DEMO_ACCOUNTS` on login and refuse risky writes (uploads, system settings, API tokens, mail/AI, changing the published accounts); see [demo-site.md](docs/demo-site.md) |
+| `DEMO_ACCOUNTS` | – | `user:password,…` published on a demo's login page |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | |
+| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never); behind a proxy on a public address, raise it or set `0` |
 | `SINGLE_LOGIN` | `false` | new sign-in ends other sessions |
 | `SCHEDULER` | `true` | run cron jobs in this process |
 | `QUEUE_WORKERS` | `4` | `0` = leave queue to other instances |

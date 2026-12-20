@@ -1,0 +1,42 @@
+# DEMO_DOMAIN: the demo's host name (DNS A/AAAA record → this VPS).
+# CADDY_TLS: an email address → Let's Encrypt certificate (expiry notices go there);
+#            `internal` → Caddy's own CA, for a local test (https://demo.localhost).
+{
+	admin off
+}
+
+{$DEMO_DOMAIN} {
+	tls {$CADDY_TLS}
+
+	encode zstd gzip
+
+	# Uploads are off on the demo; JSON bodies and imports stay small.
+	request_body {
+		max_size 4MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		# A demo full of throwaway data has no business in search results.
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	# Caddy replaces any client-sent X-Forwarded-For with the real client address; the server
+	# rate-limits failed logins by that last hop because Caddy talks to it from a private address.
+	reverse_proxy admin:8080
+
+	# While reset.sh restarts the server (about half a minute every night).
+	handle_errors 502 503 504 {
+		header Retry-After "60"
+		respond "The demo is being reset, please try again in a minute. 演示站正在每日重置，请一分钟后刷新。" 503
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

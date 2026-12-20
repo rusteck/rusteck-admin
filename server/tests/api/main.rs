@@ -6,6 +6,7 @@
 mod ai;
 mod auth;
 mod common;
+mod demo;
 mod export_templates;
 mod files;
 mod forms;
@@ -14,6 +15,7 @@ mod jobs;
 mod logs;
 mod permissions;
 mod plugins;
+mod privileges;
 mod queue;
 mod system;
 mod tenants;

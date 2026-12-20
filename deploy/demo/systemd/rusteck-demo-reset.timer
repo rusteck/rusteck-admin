@@ -1,0 +1,12 @@
+[Unit]
+Description=Reset the rusteck public demo every night
+
+[Timer]
+# 04:00 Beijing time, whatever the server's own time zone.
+OnCalendar=*-*-* 04:00:00 Asia/Shanghai
+# Catch up after the VPS was off at that time.
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

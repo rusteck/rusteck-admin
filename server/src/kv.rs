@@ -169,6 +169,38 @@ impl Kv {
         }
     }
 
+    /// Takes one back from a live counter of [`Kv::incr`] (never below zero, keeping its expiry);
+    /// a missing or expired counter stays missing.
+    pub async fn decr(&self, key: &str) -> KvResult<()> {
+        match &self.backend {
+            Backend::Memory(c) => {
+                let now = Instant::now();
+                c.entry(key.to_owned()).and_upsert_with(|old| match old {
+                    Some(e) if e.value().1 > now => {
+                        let (count, until) = e.into_value();
+                        (count.parse::<u64>().unwrap_or(0).saturating_sub(1).to_string(), until)
+                    }
+                    // Born expired: reads and `incr` treat it as absent.
+                    _ => ("0".to_owned(), now),
+                });
+            }
+            Backend::Redis { conn, .. } => {
+                redis::cmd("EVAL")
+                    .arg(
+                        "if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end \
+                         local n = redis.call('DECR', KEYS[1]) \
+                         if n < 0 then redis.call('SET', KEYS[1], 0, 'KEEPTTL') return 0 end \
+                         return n",
+                    )
+                    .arg(1)
+                    .arg(format!("{PREFIX}{key}"))
+                    .query_async::<i64>(&mut conn.clone())
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Sets the key only if it is absent; `true` when this call set it (a lock or a rate limit).
     pub async fn claim(&self, key: &str, ttl: Duration) -> KvResult<bool> {
         let ttl = ttl.min(MAX_TTL);
@@ -271,6 +303,36 @@ mod tests {
         assert!(kv.claim("lock", Duration::from_millis(40)).await.unwrap());
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn memory_counts_concurrent_increments() {
+        let kv = Arc::new(Kv::memory());
+        let tasks: Vec<_> = (0..64)
+            .map(|_| {
+                let kv = kv.clone();
+                tokio::spawn(async move { kv.incr("n", Duration::from_secs(5)).await.unwrap() })
+            })
+            .collect();
+        let mut seen: Vec<u64> = futures::future::join_all(tasks).await.into_iter().map(Result::unwrap).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (1..=64).collect::<Vec<_>>(), "every increment gets its own count");
+        kv.decr("n").await.unwrap();
+        assert_eq!(kv.incr("n", Duration::from_secs(5)).await.unwrap(), 64);
+    }
+
+    #[tokio::test]
+    async fn memory_decr_floors_and_keeps_absent_counters_absent() {
+        let kv = Kv::memory();
+        kv.decr("none").await.unwrap();
+        assert_eq!(kv.incr("none", Duration::from_secs(5)).await.unwrap(), 1, "decr did not create it");
+        kv.decr("none").await.unwrap();
+        kv.decr("none").await.unwrap();
+        assert_eq!(kv.incr("none", Duration::from_secs(5)).await.unwrap(), 1, "never below zero");
+        kv.incr("short", Duration::from_millis(30)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        kv.decr("short").await.unwrap();
+        assert_eq!(kv.incr("short", Duration::from_secs(5)).await.unwrap(), 1);
+    }
+
     /// Runs against a real server when `TEST_REDIS_URL` is set.
     #[tokio::test]
     async fn redis_values_and_events() {
@@ -284,6 +346,15 @@ mod tests {
         assert!(a.claim(&key, Duration::from_secs(5)).await.unwrap());
         assert!(!b.claim(&key, Duration::from_secs(5)).await.unwrap());
         a.delete(&key).await.unwrap();
+        let count = format!("{key}:n");
+        b.decr(&count).await.unwrap();
+        assert_eq!(a.incr(&count, Duration::from_secs(5)).await.unwrap(), 1, "decr did not create it");
+        assert_eq!(b.incr(&count, Duration::from_secs(5)).await.unwrap(), 2);
+        for _ in 0..3 {
+            a.decr(&count).await.unwrap();
+        }
+        assert_eq!(b.incr(&count, Duration::from_secs(5)).await.unwrap(), 1, "never below zero");
+        a.delete(&count).await.unwrap();
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         b.listen(move |e| {

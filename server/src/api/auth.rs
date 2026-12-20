@@ -7,12 +7,11 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::menus::{MenuNode, build_tree};
 use crate::{
-    auth::{hash_password, verify_password},
+    auth::{hash_password, verify_password, verify_password_dummy},
     client::ClientInfo,
     entity::{jwt_blacklist, login_log, menu, role, role_menu, user},
     error::{ApiResult, AppError, ok, ok_empty},
     middleware::CurrentUser,
-    security::LoginFailures,
     state::AppState,
 };
 
@@ -69,34 +68,42 @@ async fn log_login(
 }
 
 /// Log in. Answers 428 when a captcha is needed (fetch one and send it along), and 429 while the
-/// username is locked after too many failures.
+/// username or the caller's address is locked after too many failures.
 #[utoipa::path(post, path = "/auth/login", tag = "auth", request_body = LoginReq,
     responses((status = 200, body = LoginResp)))]
 async fn login(State(state): State<AppState>, client: ClientInfo, Json(req): Json<LoginReq>) -> ApiResult<LoginResp> {
     let username = req.username.trim().to_owned();
-    let key = username.to_lowercase();
     let sec = state.security();
-    let now = Utc::now().timestamp();
-    let failures_key = format!("login-failures:{key}");
-    let window = i64::try_from(sec.lockout.as_secs()).unwrap_or(i64::MAX);
-    let LoginFailures { count: failures, since } = state
-        .kv
-        .get::<LoginFailures>(&failures_key)
-        .await?
-        .filter(|f| now - f.since < window)
-        .unwrap_or(LoginFailures { count: 0, since: now });
+    // Counters, not read-modify-write: each attempt takes its own number before the password is
+    // checked, so concurrent guesses can't all see the same count and slip past the limits. The
+    // count lives for the lockout from the first failure.
+    let user_key = format!("login-fails:{}", username.to_lowercase());
+    let ip_key = client.limit_key().map(|ip| format!("login-fails-ip:{ip}"));
+    let failures = state.kv.incr(&user_key, sec.lockout).await?.saturating_sub(1);
+    let ip_failures = match &ip_key {
+        Some(key) => state.kv.incr(key, sec.lockout).await?.saturating_sub(1),
+        None => 0,
+    };
     let found = user::Entity::find().filter(user::Column::Username.eq(&username)).one(&state.db).await?;
     let user_id = found.as_ref().map(|u| u.id);
 
-    let result = check_login(&state, &req, found, failures).await;
+    let result = check_login(&state, &req, found, failures, ip_failures).await;
     match &result {
-        Ok(_) => state.kv.delete(&failures_key).await?,
-        // Captcha and lockout answers are not password guesses; don't count them.
-        Err(AppError::BadRequest(_)) => {
-            let next = LoginFailures { count: failures + 1, since };
-            state.kv.set(&failures_key, &next, std::time::Duration::from_secs(24 * 3600)).await?;
+        // A wrong username or password: the attempt stays counted.
+        Err(AppError::BadRequest(_)) => {}
+        outcome => {
+            // Captcha, lockout and other refusals are not password guesses: give the number back.
+            // A success clears the username's failures, but not the address's (or an attacker
+            // could reset them by signing in to an account of their own).
+            if outcome.is_ok() {
+                state.kv.delete(&user_key).await?;
+            } else {
+                state.kv.decr(&user_key).await?;
+            }
+            if let Some(key) = &ip_key {
+                state.kv.decr(key).await?;
+            }
         }
-        Err(_) => {}
     }
     log_login(&state, &client, &username, user_id, result.as_ref().err()).await;
     ok(result?)
@@ -106,7 +113,8 @@ async fn check_login(
     state: &AppState,
     req: &LoginReq,
     found: Option<user::Model>,
-    failures: u32,
+    failures: u64,
+    ip_failures: u64,
 ) -> Result<LoginResp, AppError> {
     // Default admin/demo passwords exist before the wizard runs; never let them sign in yet.
     if state.setup_required().await? {
@@ -115,13 +123,16 @@ async fn check_login(
         ));
     }
     let sec = state.security();
-    if sec.max_login_failures > 0 && failures >= sec.max_login_failures {
+    let minutes = sec.lockout.as_secs().div_ceil(60);
+    if sec.max_login_failures > 0 && failures >= u64::from(sec.max_login_failures) {
+        return Err(AppError::TooManyRequests(format!("too many failed logins; try again in {minutes} minutes")));
+    }
+    if sec.max_ip_login_failures > 0 && ip_failures >= u64::from(sec.max_ip_login_failures) {
         return Err(AppError::TooManyRequests(format!(
-            "too many failed logins; try again in {} minutes",
-            sec.lockout.as_secs().div_ceil(60)
+            "too many failed logins from this address; try again in {minutes} minutes"
         )));
     }
-    if sec.captcha_after_failures.is_some_and(|after| failures >= after) {
+    if sec.captcha_after_failures.is_some_and(|after| failures >= u64::from(after)) {
         let expected = match req.captcha_id.as_deref() {
             Some(id) => state.kv.take::<String>(&format!("captcha:{id}")).await?,
             None => None,
@@ -133,8 +144,12 @@ async fn check_login(
         }
     }
     let invalid = || AppError::bad_request("invalid username or password");
-    let user = found.ok_or_else(invalid)?;
-    if !verify_password(&req.password, &user.password) {
+    // An unknown username costs the same hashing as a wrong password: no timing difference.
+    let Some(user) = found else {
+        verify_password_dummy(&req.password).await;
+        return Err(invalid());
+    };
+    if !verify_password(&req.password, &user.password).await {
         return Err(invalid());
     }
     if !user.enabled {
@@ -190,6 +205,8 @@ pub struct LoginOptions {
     pub password_reset: bool,
     /// A public demo (`DEMO_MODE`): show the demo accounts.
     pub demo: bool,
+    /// The accounts to show (`DEMO_ACCOUNTS`); empty unless `demo`.
+    pub demo_accounts: Vec<crate::state::DemoAccount>,
 }
 
 /// What the login form should show
@@ -199,6 +216,7 @@ async fn login_options(State(state): State<AppState>) -> ApiResult<LoginOptions>
         captcha_always: state.security().captcha_after_failures == Some(0),
         password_reset: state.mailer.is_some(),
         demo: state.demo,
+        demo_accounts: state.demo_accounts.as_ref().clone(),
     })
 }
 
@@ -363,11 +381,11 @@ async fn change_password(
         return Err(AppError::bad_request("password must be at least 6 characters"));
     }
     let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
-    if !verify_password(&req.old_password, &u.password) {
+    if !verify_password(&req.old_password, &u.password).await {
         return Err(AppError::bad_request("old password is incorrect"));
     }
     let mut am = u.into_active_model();
-    am.password = Set(hash_password(&req.new_password)?);
+    am.password = Set(hash_password(&req.new_password).await?);
     am.updated_at = Set(Utc::now().into());
     let u = am.update(&state.db).await?;
     // Every session ends, this one too: the client signs in again with the new password.

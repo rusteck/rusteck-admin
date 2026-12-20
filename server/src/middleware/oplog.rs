@@ -93,7 +93,7 @@ pub async fn record(State(state): State<AppState>, req: Request, next: Next) -> 
     // Inside a nested router `uri()` has the prefix stripped; log the full path.
     let path = req.extensions().get::<OriginalUri>().map_or(req.uri().path(), |u| u.path()).to_string();
     let user = req.extensions().get::<CurrentUser>().cloned();
-    let ClientInfo { ip, user_agent } = ClientInfo::from_parts(req.headers(), req.extensions());
+    let ClientInfo { ip, user_agent, .. } = ClientInfo::from_parts(req.headers(), req.extensions());
     let (parts, body) = req.into_parts();
     let (body, request_body) = take_json(&parts.headers, body).await;
     let req = Request::from_parts(parts, body);

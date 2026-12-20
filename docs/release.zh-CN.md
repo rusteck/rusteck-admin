@@ -27,16 +27,23 @@ git push origin v0.1.0
 
 ## 发布后
 
+- [ ] 确认 GHCR 镜像已推送：Actions 里 **Release image** 对该 tag 的运行全绿；`docker buildx imagetools inspect ghcr.io/rusteck/rusteck-admin:<X.Y.Z>` 同时列出 `linux/amd64` 与 `linux/arm64`，`X.Y` 与（非预发布时）`latest` 指向同一 digest；匿名 `docker pull` 成功（包为 public）
+  - tag 推送（含 `gh release create` 新建的 tag）会自动触发；没触发或失败时，在 Actions → Release image → Run workflow（分支 `main`）填入该 tag 重跑
+- [ ] Render 按钮可用：`render.yaml` 拉的是 `:latest`，新版本发布后点一次 Deploy to Render（或在已有服务上 Manual Deploy）能进入初始化向导
 - [ ]（可选）挂演示站：`DEMO_MODE=true`，定期清库
 - [ ] Discussions / 文档站点（若有）
 - [ ] 用 `scripts/bench.sh` 在发布机跑一轮，结果记入 `docs/benchmark.md` 或 Issue
 
 ## 演示站建议环境变量
 
+完整方案（Compose + Caddy + 每晚重置）见 [demo-site.zh-CN.md](demo-site.zh-CN.md) 与 `deploy/demo/`；发版后把 `deploy/demo/.env` 的 `RUSTECK_VERSION` 改到新版本（`./update.sh <X.Y.Z>`）。
+
 ```bash
-DEMO_MODE=true
+DEMO_MODE=true                 # 拦截改公开账号、系统设置、上传、API token、邮件 / AI 等写操作
+DEMO_ACCOUNTS=admin:<公开密码>,demo:123456   # 登录页展示，且这些账号不能被改密 / 删除
 JWT_SECRET=<长随机>
 DATABASE_URL=postgres://…
-SETUP_TOKEN=<仅运维可知，或初始化完成后不再需要>
-# 不要设置 CODEGEN_ROOT
+SETUP_TOKEN=<仅运维可知，reset.sh 用它自动完成初始化>
+MAX_LOGIN_FAILURES=0           # 公开账号不按用户名锁定（仍按 IP 限制）
+# 不要设置 CODEGEN_ROOT、SMTP_*、ANTHROPIC_API_KEY / OPENAI_API_KEY
 ```

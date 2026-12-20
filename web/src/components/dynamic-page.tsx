@@ -3,14 +3,14 @@ import { Link, Navigate, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { fmt, menuTitle, useT } from '@/i18n'
 import { PageSkeleton } from '@/components/page-skeleton'
+import { pageLoader } from '@/lib/pages'
 import { flattenMenus, isPage, menuHref, useMe, useMyMenus } from '@/lib/queries'
 
-const modules = import.meta.glob<{ default: ComponentType }>('../pages/**/*.tsx')
 const cache = new Map<string, LazyExoticComponent<ComponentType>>()
 
 /** Page component for a menu's `component` value, e.g. `system/users`. */
 function pageFor(component: string) {
-  const loader = modules[`../pages/${component}.tsx`]
+  const loader = pageLoader(component)
   if (!loader) return null
   let page = cache.get(component)
   if (!page) {

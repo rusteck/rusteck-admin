@@ -100,7 +100,8 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
     if req.site_name.trim().is_empty() {
         return Err(AppError::bad_request("site name is required"));
     }
-    let hash = hash_password(&req.password).map_err(|e| AppError::internal(std::io::Error::other(e.to_string())))?;
+    let hash =
+        hash_password(&req.password).await.map_err(|e| AppError::internal(std::io::Error::other(e.to_string())))?;
     let now = Utc::now();
     let txn = state.db.begin().await?;
     // Claim the wizard: only the first request flips the flag.

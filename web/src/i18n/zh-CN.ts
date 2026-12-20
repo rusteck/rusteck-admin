@@ -65,7 +65,7 @@ export const zhCN: Messages = {
     signIn: '登录',
     signingIn: '登录中…',
     forgot: '忘记密码？',
-    demoHint: '演示账号：admin / 123456 · demo / 123456（点击填入）',
+    demoHint: '演示账号（点击填入）：',
     logout: '退出登录',
     switchRole: '切换角色',
     allRoles: '全部角色',
