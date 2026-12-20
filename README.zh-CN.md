@@ -4,7 +4,7 @@
 JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **一个二进制** 同时提供 API + 前端 + Swagger。
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **�
 
 <p align="center">
   <a href="README.md">English</a> | 简体中文
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0">v0.1.0</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3">v0.1.3</a>
   · <a href="docs/getting-started.zh-CN.md">使用步骤</a>
 </p>
 
@@ -39,6 +39,18 @@ Rust 生态里长期缺少一套「权限、菜单、代码生成、插件、租
 | 更新日志 | [CHANGELOG.md](CHANGELOG.md) |
 | 安全说明 | [SECURITY.md](SECURITY.md) |
 
+## 在线演示
+
+> 即将上线——以下为占位，上线后填写（[部署方式](docs/demo-site.zh-CN.md)）。
+
+| | |
+|---|---|
+| 地址 | `https://<演示站域名>` |
+| 超级管理员 | `admin` / `<演示密码>` |
+| 普通用户 | `demo` / `123456` |
+
+数据每天北京时间 04:00 清空重置，请勿填写真实信息；演示站关闭了上传、系统设置和修改上述账号等操作。
+
 ## 一分钟试用
 
 > 更细的分步说明（Docker / 本地开发 / 生产）见 **[使用步骤](docs/getting-started.zh-CN.md)**。
@@ -60,6 +72,24 @@ docker compose --profile demo up --build
 | 接口文档 | [http://localhost:8080/swagger-ui](http://localhost:8080/swagger-ui) |
 
 > 对外演示请更换真实 `JWT_SECRET`；生产建议使用 PostgreSQL / MySQL。
+
+### 预构建镜像（GHCR）
+
+每个发布 tag 都会推送 `ghcr.io/rusteck/rusteck-admin`（linux/amd64 + linux/arm64；标签 `X.Y.Z`、`X.Y`、`latest`、`sha-…`）：
+
+```bash
+docker run -d --name rusteck -p 8080:8080 -v rusteck-data:/data \
+  -e JWT_SECRET="$(openssl rand -hex 32)" ghcr.io/rusteck/rusteck-admin:latest
+docker logs rusteck 2>&1 | grep setup   # 初始化向导的令牌
+```
+
+Compose 里把 `build: .` 换成 `image: ghcr.io/rusteck/rusteck-admin:latest` 即可。正式部署请固定版本（如 `:0.1`）。
+
+### 一键部署到 Render
+
+<a href="https://render.com/deploy?repo=https://github.com/rusteck/rusteck-admin"><img alt="Deploy to Render" src="https://render.com/images/deploy-to-render-button.svg" /></a>
+
+按 [`render.yaml`](render.yaml) 一键创建 Web 服务（GHCR 镜像）和免费 PostgreSQL；`JWT_SECRET`、`SETUP_TOKEN` 自动生成——在服务的 **Environment** 页查看 `SETUP_TOKEN`，用它完成初始化向导。免费套餐仅适合试用：数据库 30 天后过期，服务空闲 15 分钟休眠，本地上传的文件重启即丢。详见 [使用步骤](docs/getting-started.zh-CN.md#方式-d一键部署到-render)。
 
 ## 1. 项目介绍
 
@@ -142,7 +172,8 @@ STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-
 | `REDIS_URL` | 多实例时共享验证码、失败次数与配置失效 |
 | `STORAGE` / `S3_*` | `s3` 时使用任意 S3 兼容存储 |
 | `SMTP_*` | 邮件找回密码 |
-| `DEMO_MODE` | 登录页展示演示账号 |
+| `DEMO_MODE` | 公开演示站：登录页展示 `DEMO_ACCOUNTS`，并拦截上传、系统设置、API token、邮件 / AI、修改公开账号等写操作；见 [demo-site.zh-CN.md](docs/demo-site.zh-CN.md) |
+| `DEMO_ACCOUNTS` | `用户名:密码,…`，演示站登录页公开的账号 |
 | `QUEUE_WORKERS` | 本进程后台任务并发；`0` 表示本机不跑队列 |
 | `CODEGEN_ROOT` | 代码生成写入仓库根；**仅开发环境** |
 | `SETUP_TOKEN` | 初始化向导令牌；不设则启动时随机打印 |
@@ -233,7 +264,7 @@ cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 cd web && pnpm lint && pnpm test && pnpm build
 ```
 
-延迟冒烟：`./scripts/bench.sh`（说明见 [docs/benchmark.md](docs/benchmark.md)）。
+延迟冒烟：`./scripts/bench.sh`（需鉴权的接口如 `/api/metrics` 要设置 `BENCH_TOKEN` 才会压测；说明见 [docs/benchmark.md](docs/benchmark.md)）。
 
 ## 8. 参与贡献
 

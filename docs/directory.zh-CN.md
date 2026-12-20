@@ -14,6 +14,7 @@ rusteck-admin/                 ← 仓库根（开源元数据 + 部署入口）
 ├── LICENSE / CHANGELOG / CONTRIBUTING* / SECURITY
 ├── Dockerfile / docker-compose.yml
 ├── .github/                   ← CI、Issue / PR 模板
+├── deploy/demo/               ← 公开演示站（Compose + Caddy + 每晚重置）
 ├── docs/                      ← 教程、截图、本说明
 ├── scripts/                   ← 辅助脚本（如压测）
 ├── server/                    ← 后端（Rust）← 主要改这里
@@ -34,6 +35,7 @@ rusteck-admin/                 ← 仓库根（开源元数据 + 部署入口）
 | `Dockerfile` | 打出「单镜像」：后端 + 前端静态资源 |
 | `docker-compose.yml` | 本地 Postgres / Redis，以及 `--profile demo` 演示 |
 | `.gitignore` / `.dockerignore` | 忽略本地与镜像构建无关文件 |
+| `deploy/demo/` | VPS 公开演示站部署：见 [demo-site.zh-CN.md](demo-site.zh-CN.md) |
 | `.github/` | Actions CI、Issue / PR 模板 |
 
 这些**不会**和业务代码搅在一起；克隆下来看到一堆根文件，和 gin-vue-admin、多数开源脚手架一样。

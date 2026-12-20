@@ -48,7 +48,7 @@ use utoipa_axum::router::OpenApiRouter;
 use crate::{
     middleware::{
         auth::require_auth,
-        oplog,
+        demo, oplog,
         permission::{invalidate_on_write, require_permission},
     },
     state::{AppState, RouteInfo},
@@ -98,6 +98,7 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(exports::session_routes())
         .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
+        .route_layer(from_fn_with_state(state.clone(), demo::guard))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     let protected = OpenApiRouter::new()
@@ -133,11 +134,12 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(health::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));
     let _ = state.protected_routes.set(protected_routes);
-    // Layers run bottom-up: auth, then operation log, then the permission check.
+    // Layers run bottom-up: auth, then the demo guard, then operation log, then the permission check.
     let protected = protected
         .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), require_permission))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
+        .route_layer(from_fn_with_state(state.clone(), demo::guard))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     OpenApiRouter::with_openapi(ApiDoc::openapi())

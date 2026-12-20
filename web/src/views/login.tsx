@@ -14,6 +14,13 @@ import { useSite } from '@/lib/site'
 import { useAuth } from '@/stores/auth'
 import { useSetupStatus } from '@/lib/setup'
 
+type DemoAccount = { username: string; password: string }
+
+const DEV_ACCOUNTS: DemoAccount[] = [
+  { username: 'admin', password: '123456' },
+  { username: 'demo', password: '123456' },
+]
+
 export function LoginPage() {
   const t = useT()
   const { token, setToken } = useAuth()
@@ -26,10 +33,14 @@ export function LoginPage() {
   const [needCaptcha, setNeedCaptcha] = useState(false)
   const { data: options } = useQuery({
     queryKey: ['login-options'],
-    queryFn: () => api.get<{ captcha_always: boolean; password_reset: boolean; demo: boolean }>('/auth/options'),
+    queryFn: () =>
+      api.get<{ captcha_always: boolean; password_reset: boolean; demo: boolean; demo_accounts?: DemoAccount[] }>('/auth/options'),
   })
-  // The dev server shows them too; a production build only on a public demo (DEMO_MODE).
-  const showDemo = !!options?.demo || import.meta.env.MODE === 'development'
+  // A public demo (DEMO_MODE) lists the accounts the server publishes (DEMO_ACCOUNTS); the dev
+  // server falls back to the seeded defaults.
+  const demoAccounts = options?.demo_accounts?.length
+    ? options.demo_accounts
+    : import.meta.env.MODE === 'development' ? DEV_ACCOUNTS : []
   const showCaptcha = needCaptcha || !!options?.captcha_always
   const captcha = useQuery({
     queryKey: ['captcha'],
@@ -118,14 +129,20 @@ export function LoginPage() {
             <Button type="submit" disabled={login.isPending}>
               {login.isPending ? t.auth.signingIn : t.auth.signIn}
             </Button>
-            {showDemo && (
-              <button
-                type="button"
-                className="text-center text-xs text-muted-foreground hover:text-foreground"
-                onClick={() => { setUsername('admin'); setPassword('123456') }}
-              >
-                {t.auth.demoHint}
-              </button>
+            {demoAccounts.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-x-2 text-center text-xs text-muted-foreground">
+                <span>{t.auth.demoHint}</span>
+                {demoAccounts.map((a) => (
+                  <button
+                    key={a.username}
+                    type="button"
+                    className="font-mono hover:text-foreground"
+                    onClick={() => { setUsername(a.username); setPassword(a.password) }}
+                  >
+                    {a.username} / {a.password}
+                  </button>
+                ))}
+              </div>
             )}
           </form>
         </CardContent>

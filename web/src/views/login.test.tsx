@@ -33,13 +33,22 @@ describe('LoginPage', () => {
     expect(screen.queryByRole('link', { name: '忘记密码？' })).toBeNull()
   })
 
-  it('fills the demo account on a demo, then signs in', async () => {
-    const api = server({ demo: true })
+  it('fills a published demo account, then signs in', async () => {
+    const accounts = [{ username: 'admin', password: 'Demo-2026!' }, { username: 'demo', password: '123456' }]
+    const api = server({ demo: true, demo_accounts: accounts })
     vi.stubGlobal('fetch', api.fetch)
     renderWithApp(<LoginPage />, '/login')
-    await userEvent.click(await screen.findByText(/演示账号/))
+    expect(await screen.findByText(/演示账号/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'admin / Demo-2026!' }))
     await userEvent.click(screen.getByRole('button', { name: '登录' }))
     await waitFor(() => expect(useAuth.getState().token).toBe('new-token'))
-    expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ username: 'admin', password: '123456' })
+    expect(api.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ username: 'admin', password: 'Demo-2026!' })
+  })
+
+  it('shows no accounts on a demo that publishes none', async () => {
+    vi.stubGlobal('fetch', server({ demo: true, demo_accounts: [] }).fetch)
+    renderWithApp(<LoginPage />, '/login')
+    await screen.findByRole('button', { name: '登录' })
+    expect(screen.queryByText(/演示账号/)).toBeNull()
   })
 })

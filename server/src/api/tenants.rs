@@ -239,7 +239,7 @@ async fn create_tenant(State(state): State<AppState>, Json(req): Json<CreateTena
     let u = user::ActiveModel {
         tenant_id: Set(t.id),
         username: Set(username.to_owned()),
-        password: Set(hash_password(&req.admin_password)?),
+        password: Set(hash_password(&req.admin_password).await?),
         nickname: Set(username.to_owned()),
         enabled: Set(true),
         created_at: Set(now.into()),

@@ -66,6 +66,7 @@ fn security_from_env() -> crate::security::Security {
             None => defaults.captcha_after_failures,
         },
         max_login_failures: parse("MAX_LOGIN_FAILURES").unwrap_or(defaults.max_login_failures),
+        max_ip_login_failures: parse("MAX_IP_LOGIN_FAILURES").unwrap_or(defaults.max_ip_login_failures),
         lockout: parse("LOGIN_LOCKOUT_MINUTES")
             .map_or(defaults.lockout, |m: u64| std::time::Duration::from_secs(m * 60)),
         single_login: parse("SINGLE_LOGIN").unwrap_or(defaults.single_login),
@@ -115,6 +116,9 @@ impl Config {
                 codegen_root: std::env::var("CODEGEN_ROOT").ok().filter(|s| !s.is_empty()).map(Into::into),
                 // Unset: a fresh one per start, printed in the log while setup is pending.
                 demo: var("DEMO_MODE").is_some_and(|v| v == "true" || v == "1"),
+                demo_accounts: var("DEMO_ACCOUNTS")
+                    .map(|v| crate::state::DemoAccount::parse_list(&v))
+                    .unwrap_or_default(),
                 redis_url: var("REDIS_URL"),
                 ai: crate::ai::Ai::from_env()
                     .unwrap_or_else(|e| {

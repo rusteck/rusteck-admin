@@ -65,7 +65,7 @@ export const en = {
     signIn: 'Sign in',
     signingIn: 'Signing in…',
     forgot: 'Forgot password?',
-    demoHint: 'Demo accounts: admin / 123456 · demo / 123456 (click to fill)',
+    demoHint: 'Demo accounts (click to fill):',
     logout: 'Log out',
     switchRole: 'Switch role',
     allRoles: 'All roles',
