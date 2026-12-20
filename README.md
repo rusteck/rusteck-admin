@@ -148,12 +148,12 @@ cd web && pnpm install && pnpm dev
 ```
 
 4. Open [http://localhost:5173](http://localhost:5173)  
-5. Sign in (below); finish the setup wizard with the token from the server log if prompted  
+5. Finish the setup wizard: it opens on first start and asks for the setup token the server log prints (`open /setup?token=…`, or set `SETUP_TOKEN`). It replaces the default `admin` / `123456` with the administrator name and password you choose (8+ characters), then you sign in with those  
 
 | Account | Password | Access |
 |---------|----------|--------|
-| `admin` | `123456` | Full |
-| `demo` | `123456` | Dashboard + profile |
+| `admin` (or the name you chose) | the one you set in the wizard | Full |
+| `demo` | `123456` | Dashboard + profile; only if you tick "Keep the demo account" in the wizard |
 
 ### 3.3 Production
 

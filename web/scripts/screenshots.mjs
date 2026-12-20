@@ -7,7 +7,7 @@
 // The script finishes the setup wizard if it is pending, seeds neutral demo data (example.com
 // users, departments, positions, a few files), then shoots every page in English and Chinese at
 // 1440×900 @2x in the installed Google Chrome (playwright-core, no browser download). The server
-// monitor's hostname is replaced with rusteck-demo so the machine that ran it stays out of the docs.
+// monitor shows a stub host (DEMO_HOST) so the machine that ran it stays out of the docs.
 //
 // Env: SHOTS_URL (http://127.0.0.1:8080), SHOTS_USER (admin), SHOTS_PASSWORD (rusteck-demo),
 // SETUP_TOKEN (screenshots), SHOTS_OUT (../docs/screenshots), SHOTS_ONLY (comma-separated names),
@@ -133,6 +133,15 @@ async function seed(token, page) {
   if (cleanup && !cleanup.last_run_at) await api('POST', `/jobs/${cleanup.id}/run`, { token })
 }
 
+const GiB = 1024 ** 3
+/** What the server monitor screenshot shows in place of this machine: a 4-core, 8 GB Linux VM. */
+const DEMO_HOST = {
+  host: { hostname: 'rusteck-demo', os: 'Ubuntu', os_version: '24.04', kernel: '6.8.0-51-generic', arch: 'x86_64', uptime_secs: 12 * 86400 + 5 * 3600 + 42 * 60, load_average: [0.42, 0.35, 0.31] },
+  cpu: { brand: 'Intel Xeon Processor (Icelake)', cores: 4, usage: 12.4, per_core: [15.2, 9.8, 13.1, 11.5] },
+  memory: { total: 8 * GiB, used: 2.9 * GiB, swap_total: 2 * GiB, swap_used: 0.1 * GiB },
+  disks: [{ name: '/dev/vda1', mount_point: '/', file_system: 'ext4', total: 80 * GiB, available: 61 * GiB }],
+}
+
 /** Opens `path` and waits for the page to settle. */
 async function open(page, path) {
   await page.goto(`${BASE}${path}`)
@@ -226,11 +235,12 @@ for (const locale of ['en', 'zh-CN']) {
       colorScheme: 'light',
       timezoneId: 'UTC',
     })
-    // The server monitor shows the host's name; keep the machine that ran this out of the docs.
+    // The server monitor would show the machine that ran this (its name, CPU, memory, swap and
+    // disks); show a typical small Linux server instead. Only the rusteck process row stays real.
     await context.route('**/api/system/server', async (route) => {
       const res = await route.fetch()
       const body = await res.json()
-      if (body.data?.host) body.data.host.hostname = 'rusteck-demo'
+      if (body.data) Object.assign(body.data, DEMO_HOST)
       await route.fulfill({ response: res, json: body })
     })
     // Every load starts with no saved tabs, so each shot shows only its own page tab.
