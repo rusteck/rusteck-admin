@@ -6,6 +6,7 @@
 mod ai;
 mod auth;
 mod common;
+mod demo;
 mod export_templates;
 mod files;
 mod forms;

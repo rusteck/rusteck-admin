@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod demo;
 pub mod errlog;
 pub mod oplog;
 pub mod permission;
