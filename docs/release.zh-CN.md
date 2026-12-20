@@ -27,6 +27,9 @@ git push origin v0.1.0
 
 ## 发布后
 
+- [ ] 确认 GHCR 镜像已推送：Actions 里 **Release image** 对该 tag 的运行全绿；`docker buildx imagetools inspect ghcr.io/rusteck/rusteck-admin:<X.Y.Z>` 同时列出 `linux/amd64` 与 `linux/arm64`，`X.Y` 与（非预发布时）`latest` 指向同一 digest；匿名 `docker pull` 成功（包为 public）
+  - tag 推送（含 `gh release create` 新建的 tag）会自动触发；没触发或失败时，在 Actions → Release image → Run workflow（分支 `main`）填入该 tag 重跑
+- [ ] Render 按钮可用：`render.yaml` 拉的是 `:latest`，新版本发布后点一次 Deploy to Render（或在已有服务上 Manual Deploy）能进入初始化向导
 - [ ]（可选）挂演示站：`DEMO_MODE=true`，定期清库
 - [ ] Discussions / 文档站点（若有）
 - [ ] 用 `scripts/bench.sh` 在发布机跑一轮，结果记入 `docs/benchmark.md` 或 Issue
