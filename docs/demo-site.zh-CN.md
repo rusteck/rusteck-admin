@@ -14,7 +14,7 @@
 | `update.sh` | 换到另一个固定版本并重置 |
 | `systemd/` | 每晚 04:00（北京时间）运行 `reset.sh` 的 timer |
 
-> **镜像版本要求**：演示站依赖服务端的 DEMO_MODE 写保护和 `DEMO_ACCOUNTS`（见 CHANGELOG）。不含它们的旧镜像什么都不拦，`reset.sh` 会检测到并拒绝上线。
+> **镜像版本要求**：至少 **0.1.3**。演示站依赖服务端的 DEMO_MODE 写保护和 `DEMO_ACCOUNTS`（0.1.3 起提供，0.1.2 及更早没有）。不含它们的旧镜像什么都不拦，`reset.sh` 会检测到并拒绝上线。
 
 ---
 
@@ -144,7 +144,7 @@ nano .env
 |------|------|
 | `DEMO_DOMAIN` | `demo.example.com` |
 | `CADDY_TLS` | 接收 Let's Encrypt 通知的邮箱 |
-| `RUSTECK_VERSION` | 固定版本，如 `0.1.2`（不要 `latest`） |
+| `RUSTECK_VERSION` | 固定版本，**至少 `0.1.3`**（首个带演示保护的版本，不要 `latest`）；0.1.3 发布前演示站无法上线 |
 | `DEMO_ADMIN_PASSWORD` | **公开**的演示管理员密码：≥ 8 位，不能是 `123456`，不能等于用户名，不含 `,` `$` 引号 反斜杠 空格。例如 `Rusteck-Demo-2026` |
 
 `POSTGRES_PASSWORD` / `JWT_SECRET` / `SETUP_TOKEN` 只有运维知道；`DEMO_ADMIN_*` 会显示在登录页和 README 上。
@@ -206,7 +206,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/j
 
 ```bash
 cd /opt/rusteck-demo
-./update.sh 0.1.3      # 先 docker pull 验证 tag 存在，再改 .env 的 RUSTECK_VERSION（旧文件存为 .env.bak），然后重置
+./update.sh 0.1.4      # 先 docker pull 验证 tag 存在，再改 .env 的 RUSTECK_VERSION（旧文件存为 .env.bak），然后重置
 ```
 
 演示数据会被重置（反正每天都清）。部署文件本身有更新时（例如新的 `docker-compose.yml`），从仓库对应 tag 重新复制 `deploy/demo/` 里除 `.env` 以外的文件。
