@@ -233,7 +233,7 @@ cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && c
 cd web && pnpm lint && pnpm test && pnpm build
 ```
 
-延迟冒烟：`./scripts/bench.sh`（说明见 [docs/benchmark.md](docs/benchmark.md)）。
+延迟冒烟：`./scripts/bench.sh`（需鉴权的接口如 `/api/metrics` 要设置 `BENCH_TOKEN` 才会压测；说明见 [docs/benchmark.md](docs/benchmark.md)）。
 
 ## 8. 参与贡献
 
