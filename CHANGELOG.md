@@ -6,6 +6,8 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.3] — 2026-12-20
+
 ### Added
 
 - `deploy/demo/`: a public demo site for a small VPS — Compose with the pinned GHCR image, Postgres, optional Redis and Caddy (automatic HTTPS, domain from `.env`), memory limits for a 2 GB machine, `reset.sh` (unattended nightly wipe: drop and recreate the database, clear files, finish setup with `SETUP_TOKEN`, check the published accounts sign in), `update.sh <version>` and a systemd timer; guide in `docs/demo-site.zh-CN.md` / `docs/demo-site.md`, README has a "Live demo" placeholder
@@ -17,7 +19,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- `DEMO_MODE` only changed the login page, so on a public demo any visitor signed in as the published admin could change its password or disable it and lock everyone else out, switch on single sign-in or a one-failure lockout, upload files served from the demo's domain, or issue API tokens. With `DEMO_MODE` on, the server now refuses system settings, uploads (media, chunked, avatar), API tokens, test mail, AI generation, bundle import and codegen/plugin writes for everyone, and password/profile changes, edits, disabling and deletion of the `DEMO_ACCOUNTS` users (also through `/api/mcp`); everyday CRUD stays open and is wiped by the nightly reset
+- `DEMO_MODE` only changed the login page (0.1.0–0.1.2 refuse no writes), so on a public demo any visitor signed in as the published admin could change its password or disable it and lock everyone else out, switch on single sign-in or a one-failure lockout, upload files served from the demo's domain, or issue API tokens. With `DEMO_MODE` on, the server now refuses system settings, uploads (media, chunked, avatar), API tokens, test mail, AI generation, bundle import and codegen/plugin writes for everyone, and password/profile changes, edits, disabling and deletion of the `DEMO_ACCOUNTS` users (also through `/api/mcp`); everyday CRUD stays open and is wiped by the nightly reset
 
 ## [0.1.2] — 2026-12-20
 
@@ -68,7 +70,8 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
-[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/rusteck/rusteck-admin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.0
