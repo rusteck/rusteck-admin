@@ -284,6 +284,8 @@ async fn create_tenant(
     .await?;
     user_role::ActiveModel { user_id: Set(u.id), role_id: Set(r.id) }.insert(&txn).await?;
     txn.commit().await?;
+    // The new admin role's grants aren't in a permission index cached before it existed.
+    state.cache.invalidate_for(crate::security::Stale::Perms);
     ok(t.id)
 }
 
