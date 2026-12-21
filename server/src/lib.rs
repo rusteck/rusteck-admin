@@ -24,6 +24,7 @@ pub mod security;
 pub mod seed;
 pub mod state;
 pub mod storage;
+pub mod web;
 
 /// Compatibility: prefer `crate::scope::{tenant, datascope, query}` in new code.
 pub use scope::{datascope, tenant};
@@ -256,12 +257,36 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         .merge(api_router)
         // Unknown API paths get a JSON 404 rather than the SPA's index.html.
         .route("/api/{*rest}", any(|| async { error::AppError::not_found("api") }))
-        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi))
+        .merge(swagger_ui(openapi))
         .nest(storage::PUBLIC_PREFIX, uploads.layer(upload_headers))
-        .with_state(state);
+        .with_state(state)
+        // JSON and files are never to be sniffed into something else (uploads set it already).
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ));
     // The MCP endpoint and background exports call the API through the same router, checks and all.
     let _ = app_state.app.set(app.clone());
     // Last: tasks may call the app.
     queue::spawn(app_state, queue_workers);
     Ok(app)
+}
+
+/// Swagger UI and its OpenAPI document, with a policy loose enough for the Swagger bundle
+/// (the front end's stricter one is in [`web`]).
+fn swagger_ui(openapi: utoipa::openapi::OpenApi) -> Router<AppState> {
+    let ui: Router<AppState> = SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi).into();
+    ui.layer(SetResponseHeaderLayer::overriding(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(web::SWAGGER_CSP),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+    .layer(SetResponseHeaderLayer::overriding(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static(web::PERMISSIONS_POLICY),
+    ))
 }

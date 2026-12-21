@@ -1,12 +1,9 @@
 use std::net::SocketAddr;
 
 use axum::Router;
-use rusteck_server::{auth::Jwt, build_app_with, config::Config, dbsetup};
+use rusteck_server::{auth::Jwt, build_app_with, config::Config, dbsetup, web};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
-use tower_http::{
-    services::{ServeDir, ServeFile},
-    trace::TraceLayer,
-};
+use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
@@ -15,15 +12,9 @@ async fn connect(url: &str) -> anyhow::Result<DatabaseConnection> {
     Ok(Database::connect(opts).await?)
 }
 
-/// Serves the built front end, if there is one, behind `app`.
+/// Serves the front end (`STATIC_DIR`, else the one built into the binary) behind `app`.
 fn with_static(app: Router, config: &Config) -> Router {
-    match &config.static_dir {
-        Some(dir) => {
-            let index = format!("{dir}/index.html");
-            app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
-        }
-        None => app,
-    }
+    web::with_frontend(app, config.static_dir.as_deref())
 }
 
 /// No database configured: serve the page that picks one until it is saved, then return its URL.

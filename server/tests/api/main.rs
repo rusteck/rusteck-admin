@@ -20,3 +20,4 @@ mod queue;
 mod system;
 mod tenants;
 mod users;
+mod web;
