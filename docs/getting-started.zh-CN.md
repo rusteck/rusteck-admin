@@ -117,7 +117,7 @@ pnpm dev
 
 1. 构建前端：`cd web && pnpm build`（必须先做：release 构建会把 `web/dist` 编进二进制）
 2. 构建后端：`cd server && cargo build --release`
-3. 运行（只需这一个文件；如需改用磁盘上的另一份前端，再设 `STATIC_DIR`）：
+3. 运行（只需这一个文件，无需设置 `STATIC_DIR`；只有想改用磁盘上的另一份前端时才设它）：
 
 ```bash
 export JWT_SECRET='请换成足够长的随机串'

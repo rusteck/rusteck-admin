@@ -163,7 +163,7 @@ cd ../server && cargo build --release
 JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
 
-The binary is the whole app: `web/dist` is compiled into it, so copy just `target/release/rusteck-server`. It sends hashed `assets/` with a one-year cache (and the `.br` / `.gz` files `pnpm build` writes next to them when the browser accepts them), `index.html` with `no-cache`, and `index.html` for any other page path so the SPA's router takes over. Without a `web/dist` the server still compiles and serves the API only (cargo prints a warning); debug builds read `web/dist` from disk at run time instead of embedding it. Set `STATIC_DIR` to serve another build from disk without recompiling.
+The binary is the whole app: `web/dist` is compiled into it, so copy just `target/release/rusteck-server`; no `STATIC_DIR` and no `web/dist` next to it are needed (before 0.2.0 they were). It sends hashed `assets/` with a one-year cache (and the `.br` / `.gz` files `pnpm build` writes next to them when the browser accepts them), `index.html` with `no-cache`, and `index.html` for any other page path so the SPA's router takes over. Without a `web/dist` the server still compiles and serves the API only (cargo prints a warning); debug builds read `web/dist` from disk at run time instead of embedding it. Set `STATIC_DIR` to serve another build from disk without recompiling.
 
 Pages are sent with a Content-Security-Policy (scripts only from the site itself, the inline theme script of `index.html` allowed by its hash, no `eval`), `X-Frame-Options: SAMEORIGIN` / `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that turns off camera, microphone, location and the like. The sign-in token lives in `localStorage`, so the CSP is the backstop against XSS: an injected `<script>` or `onerror=` cannot run to read it. `/swagger-ui` gets a looser policy of its own (inline styles, `data:` images). Policy and reasoning: `server/src/web.rs`.
 
@@ -249,7 +249,7 @@ Environment variables (or `server/.env`):
 | `SERVER_ADDR` | `0.0.0.0:8080` | |
 | `JWT_SECRET` | random per start | **set in production** |
 | `JWT_EXPIRE_HOURS` | `24` | |
-| `STATIC_DIR` | unset | serve this built frontend from `/` instead of the one compiled into the binary |
+| `STATIC_DIR` | unset | not needed: release binaries carry the front end. Set it only to serve another build from disk at `/` instead of the embedded one |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | `uploads` / `10` | media storage / size |
 | `STORAGE` | `local` | `s3` for S3-compatible buckets |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | – / `us-east-1` / – | |

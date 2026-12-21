@@ -32,7 +32,7 @@ rusteck-admin/                 ← 仓库根（开源元数据 + 部署入口）
 | `CHANGELOG.md` | 版本更新记录 |
 | `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md` | 如何提 PR / 本地检查 |
 | `SECURITY.md` | 漏洞反馈方式（GitHub Security 会认这个文件名） |
-| `Dockerfile` | 打出「单镜像」：后端 + 前端静态资源 |
+| `Dockerfile` | 打出「单镜像」：前端构建编译进后端二进制，镜像里只有这一个文件 |
 | `docker-compose.yml` | 本地 Postgres / Redis，以及 `--profile demo` 演示 |
 | `render.yaml` | Render 一键部署（Blueprint） |
 | `.gitignore` / `.dockerignore` | 忽略本地与镜像构建无关文件 |

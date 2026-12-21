@@ -38,7 +38,7 @@ cd ../server && cargo build --release
 JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
 
-The front end is compiled into the binary; `STATIC_DIR=…` serves another build from disk instead. See [README · Production](../README.md#33-production).
+The front end is compiled into the binary, so that one file is all you deploy and `STATIC_DIR` is not needed; set it only to serve another build from disk instead. See [README · Production](../README.md#33-production).
 
 ## D. Deploy to Render
 
