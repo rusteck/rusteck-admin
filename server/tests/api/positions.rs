@@ -1,4 +1,4 @@
-//! Positions: CRUD, unique codes, users still assigned, and tenants kept apart.
+//! Positions: CRUD, codes unique per tenant, users still assigned, and tenants kept apart.
 
 use axum::{
     Router,
@@ -114,26 +114,37 @@ async fn tenants_have_their_own_positions() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let acme = login(&app, "acme_admin").await;
 
-    // Codes are unique across the installation (like role codes): a clash is a conflict, not a 500.
+    // Codes are unique per tenant (like role codes): another tenant's code is free, and a clash
+    // within the tenant is a conflict that names only its own position.
     let (status, body) = create(&app, &acme, json!({"name": "Manager", "code": "mgr"})).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    let (status, body) = create(&app, &acme, json!({"name": "Manager", "code": "acme_mgr"})).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(status, StatusCode::OK, "another tenant's code is free: {body}");
     let own = body["data"].as_i64().unwrap();
+    let (status, body) = create(&app, &acme, json!({"name": "Manager", "code": "mgr"})).await;
+    assert_eq!((status, body["msg"].as_str()), (StatusCode::CONFLICT, Some("position code mgr already exists")));
+    let (status, body) = create(&app, &acme, json!({"name": "Lead", "code": "acme_lead"})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let lead = body["data"].as_i64().unwrap();
     let seen: Vec<i64> = list(&app, &acme).await.iter().map(|p| p["id"].as_i64().unwrap()).collect();
-    assert_eq!(seen, [own], "only its own");
+    assert_eq!(seen, [own, lead], "only its own");
     assert!(list(&app, &admin).await.iter().any(|p| p["id"] == own), "the platform sees every tenant's");
+    assert_eq!(
+        create(&app, &admin, json!({"name": "Lead", "code": "acme_lead"})).await.0,
+        StatusCode::OK,
+        "nor is a tenant's code a clash for the platform"
+    );
+
+    let rename = |id: i64, code: &'static str| {
+        let app = app.clone();
+        let acme = acme.clone();
+        async move {
+            let body = json!({"name": "M", "code": code});
+            call(&app, Method::PUT, &format!("/api/positions/{id}"), Some(&acme), Some(body)).await.0
+        }
+    };
+    assert_eq!(rename(lead, "mgr").await, StatusCode::CONFLICT, "renaming onto its own other code");
+    assert_eq!(rename(lead, "lead").await, StatusCode::OK, "a free code");
 
     // Another tenant's position is not there for it.
-    let (status, _) = call(
-        &app,
-        Method::PUT,
-        &format!("/api/positions/{own}"),
-        Some(&acme),
-        Some(json!({"name": "M", "code": "mgr"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "renaming onto another tenant's code");
     let edit = json!({"name": "Taken", "code": "taken"});
     let (status, _) = call(&app, Method::PUT, &format!("/api/positions/{platform}"), Some(&acme), Some(edit)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -160,4 +171,82 @@ async fn tenants_have_their_own_positions() {
     let platform_names: Vec<String> =
         list(&app, &admin).await.iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect();
     assert!(!platform_names.contains(&"Taken".to_owned()), "{platform_names:?}");
+}
+
+/// Requests racing past the existence check meet the database's unique index: 409, not 500.
+#[tokio::test]
+async fn racing_duplicate_positions_conflict() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let body = || json!({"name": "Race", "code": "race"});
+    let results = futures::future::join_all((0..8).map(|_| create(&app, &admin, body()))).await;
+    let mut statuses: Vec<StatusCode> = results.into_iter().map(|(s, _)| s).collect();
+    statuses.sort();
+    assert_eq!(statuses[0], StatusCode::OK);
+    assert!(statuses[1..].iter().all(|s| *s == StatusCode::CONFLICT), "{statuses:?}");
+}
+
+/// An install from before per-tenant position codes (a unique on `code` alone) is upgraded in
+/// place, keeping every position and id.
+#[tokio::test]
+async fn upgrade_scopes_position_codes_to_the_tenant() {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    let db = test_db().await;
+    let jwt = || rusteck_server::auth::Jwt::new("test-secret", 1);
+    let app = rusteck_server::build_app_with(db.clone(), jwt(), test_settings()).await.unwrap();
+    let admin = login(&app, "admin").await;
+    let (_, created) = create(&app, &admin, json!({"name": "Manager", "code": "mgr"})).await;
+    let mgr = created["data"].as_i64().unwrap();
+
+    // Back to the old schema, as the entity used to create it.
+    let index = rusteck_server::migration::POSITION_CODE_INDEX;
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.execute_unprepared(&format!("DROP INDEX \"{index}\"")).await.unwrap();
+            db.execute_unprepared("ALTER TABLE sys_positions ADD CONSTRAINT sys_positions_code_key UNIQUE (code)")
+                .await
+                .unwrap();
+        }
+        DbBackend::MySql => {
+            db.execute_unprepared(&format!(
+                "ALTER TABLE sys_positions DROP INDEX `{index}`, ADD UNIQUE KEY `code` (`code`)"
+            ))
+            .await
+            .unwrap();
+        }
+        _ => {
+            let row = db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    DbBackend::Sqlite,
+                    "SELECT sql FROM sqlite_master WHERE name = 'sys_positions'",
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            let ddl: String = row.try_get_by_index(0).unwrap();
+            let old = ddl.replacen("\"code\" varchar NOT NULL", "\"code\" varchar NOT NULL UNIQUE", 1);
+            assert_ne!(old, ddl, "{ddl}");
+            db.execute_unprepared("ALTER TABLE sys_positions RENAME TO sys_positions_tmp").await.unwrap();
+            db.execute_unprepared(&old).await.unwrap();
+            db.execute_unprepared("INSERT INTO sys_positions SELECT * FROM sys_positions_tmp").await.unwrap();
+            db.execute_unprepared("DROP TABLE sys_positions_tmp").await.unwrap();
+        }
+    }
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version = 'm20261226_000001_position_code_per_tenant'")
+        .await
+        .unwrap();
+
+    let app = rusteck_server::build_app_with(db.clone(), jwt(), test_settings()).await.unwrap();
+    let admin = login(&app, "admin").await;
+    assert!(list(&app, &admin).await.iter().any(|p| p["id"] == mgr && p["code"] == "mgr"), "rows and ids survived");
+    let tenant = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "12345678"});
+    let (status, body) = call(&app, Method::POST, "/api/tenants", Some(&admin), Some(tenant)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let acme = login(&app, "acme_admin").await;
+    let mgr = || json!({"name": "Manager", "code": "mgr"});
+    assert_eq!(create(&app, &acme, mgr()).await.0, StatusCode::OK, "codes are per tenant now");
+    assert_eq!(create(&app, &acme, mgr()).await.0, StatusCode::CONFLICT);
+    let manager = sea_orm_migration::SchemaManager::new(&db);
+    assert!(manager.has_index("sys_positions", index).await.unwrap());
+    assert!(manager.has_index("sys_positions", "idx-sys_positions-tenant_id").await.unwrap());
 }

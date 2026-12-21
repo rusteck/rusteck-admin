@@ -9,7 +9,7 @@ pub struct Model {
     #[sea_orm(default_value = 0, indexed)]
     pub tenant_id: i64,
     pub name: String,
-    #[sea_orm(unique)]
+    /// Unique within its tenant (index [`crate::migration::POSITION_CODE_INDEX`]).
     pub code: String,
     pub sort: i32,
     pub enabled: bool,

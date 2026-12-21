@@ -32,6 +32,7 @@ impl MigratorTrait for Migrator {
             Box::new(QueuePriority),
             Box::new(OrgStructure),
             Box::new(RoleCodePerTenant),
+            Box::new(PositionCodePerTenant),
         ]
     }
 }
@@ -674,7 +675,7 @@ impl MigrationName for RoleCodePerTenant {
 #[async_trait::async_trait]
 impl MigrationTrait for RoleCodePerTenant {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        drop_code_unique(manager).await?;
+        drop_code_unique(manager, "sys_roles").await?;
         if !manager.has_index("sys_roles", ROLE_CODE_INDEX).await? {
             manager
                 .create_index(
@@ -707,59 +708,115 @@ impl MigrationTrait for RoleCodePerTenant {
     }
 }
 
-/// Drops the unique on `sys_roles.code` alone, whatever the database named it.
-async fn drop_code_unique(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+/// Position codes are unique within a tenant, like role codes ([`RoleCodePerTenant`]): replaces the
+/// unique on `sys_positions.code` with one on `(tenant_id, code)`, keeping every position and id.
+struct PositionCodePerTenant;
+
+/// The unique index on `(tenant_id, code)`.
+pub const POSITION_CODE_INDEX: &str = "ux-sys_positions-tenant_id-code";
+
+impl MigrationName for PositionCodePerTenant {
+    fn name(&self) -> &str {
+        "m20261226_000001_position_code_per_tenant"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for PositionCodePerTenant {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        drop_code_unique(manager, "sys_positions").await?;
+        if !manager.has_index("sys_positions", POSITION_CODE_INDEX).await? {
+            manager
+                .create_index(
+                    Index::create()
+                        .name(POSITION_CODE_INDEX)
+                        .table(Alias::new("sys_positions"))
+                        .col(Alias::new("tenant_id"))
+                        .col(Alias::new("code"))
+                        .unique()
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        // Fails, as it should, once two tenants share a code.
+        manager
+            .drop_index(Index::drop().name(POSITION_CODE_INDEX).table(Alias::new("sys_positions")).to_owned())
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("sys_positions_code_key")
+                    .table(Alias::new("sys_positions"))
+                    .col(Alias::new("code"))
+                    .unique()
+                    .to_owned(),
+            )
+            .await
+    }
+}
+
+/// Drops the unique on `{table}.code` alone, whatever the database named it. `table` is one of
+/// ours (`sys_roles`, `sys_positions`), never user input.
+async fn drop_code_unique(manager: &SchemaManager<'_>, table: &'static str) -> Result<(), DbErr> {
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
     let db = manager.get_connection();
     let backend = manager.get_database_backend();
-    let names = |sql: &'static str| async move {
+    let names = |sql: String| async move {
         let rows = db.query_all_raw(Statement::from_string(backend, sql)).await?;
         rows.iter().map(|r| r.try_get_by_index::<String>(0)).collect::<Result<Vec<_>, _>>()
     };
     match backend {
         DbBackend::Postgres => {
             // `UNIQUE` on the column, as the entity once declared it: `sys_roles_code_key`.
-            let found = names(
+            let found = names(format!(
                 "SELECT c.conname::text FROM pg_constraint c \
                  JOIN pg_class t ON t.oid = c.conrelid \
                  JOIN pg_namespace n ON n.oid = t.relnamespace \
                  JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = c.conkey[1] \
-                 WHERE t.relname = 'sys_roles' AND n.nspname = current_schema() \
+                 WHERE t.relname = '{table}' AND n.nspname = current_schema() \
                  AND c.contype = 'u' AND array_length(c.conkey, 1) = 1 AND a.attname = 'code'",
-            )
+            ))
             .await?;
             for name in found {
-                db.execute_unprepared(&format!("ALTER TABLE sys_roles DROP CONSTRAINT \"{name}\"")).await?;
+                db.execute_unprepared(&format!("ALTER TABLE {table} DROP CONSTRAINT \"{name}\"")).await?;
             }
         }
         DbBackend::MySql => {
             // MySQL names a column's `UNIQUE` after the column: `code`.
-            let found = names(
+            let found = names(format!(
                 "SELECT INDEX_NAME FROM information_schema.STATISTICS \
-                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sys_roles' AND NON_UNIQUE = 0 \
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{table}' AND NON_UNIQUE = 0 \
                  AND INDEX_NAME <> 'PRIMARY' \
                  GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME) = 'code'",
-            )
+            ))
             .await?;
             for name in found {
-                db.execute_unprepared(&format!("ALTER TABLE `sys_roles` DROP INDEX `{name}`")).await?;
+                db.execute_unprepared(&format!("ALTER TABLE `{table}` DROP INDEX `{name}`")).await?;
             }
         }
         DbBackend::Sqlite => {
             // A `UNIQUE` in the table definition (origin `u`) can't be dropped: rebuild the table.
-            let found = names(
-                "SELECT il.name FROM pragma_index_list('sys_roles') il \
+            let found = names(format!(
+                "SELECT il.name FROM pragma_index_list('{table}') il \
                  WHERE il.\"unique\" = 1 AND il.origin IN ('u', 'c') \
                  AND (SELECT COUNT(*) FROM pragma_index_info(il.name)) = 1 \
                  AND (SELECT ii.name FROM pragma_index_info(il.name) ii) = 'code'",
-            )
+            ))
             .await?;
             let inline = found.iter().any(|n| n.starts_with("sqlite_autoindex_"));
             for name in found.iter().filter(|n| !n.starts_with("sqlite_autoindex_")) {
                 db.execute_unprepared(&format!("DROP INDEX \"{name}\"")).await?;
             }
             if inline {
-                rebuild_sqlite_roles(manager).await?;
+                match table {
+                    "sys_roles" => rebuild_sqlite(manager, role::Entity, ROLE_COLUMNS).await?,
+                    "sys_positions" => rebuild_sqlite(manager, position::Entity, POSITION_COLUMNS).await?,
+                    _ => return Err(DbErr::Migration(format!("no SQLite rebuild for {table}"))),
+                }
             }
         }
         _ => {}
@@ -767,18 +824,22 @@ async fn drop_code_unique(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     Ok(())
 }
 
-/// Recreates `sys_roles` from the entity (no longer unique on `code`), keeping every row and id.
-async fn rebuild_sqlite_roles(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+const ROLE_COLUMNS: &str = "id, name, code, description, data_scope, home_path, tenant_id, created_at, updated_at";
+const POSITION_COLUMNS: &str = "id, tenant_id, name, code, sort, enabled, created_at, updated_at";
+
+/// Recreates an entity's table from the entity (no longer unique on `code`), keeping every row
+/// and id.
+async fn rebuild_sqlite<E: EntityTrait>(manager: &SchemaManager<'_>, entity: E, columns: &str) -> Result<(), DbErr> {
     use sea_orm::ConnectionTrait;
-    const COLUMNS: &str = "id, name, code, description, data_scope, home_path, tenant_id, created_at, updated_at";
+    let table = entity.table_name();
     let db = manager.get_connection();
     let schema = Schema::new(manager.get_database_backend());
-    db.execute_unprepared("ALTER TABLE sys_roles RENAME TO sys_roles_old").await?;
-    manager.create_table(schema.create_table_from_entity(role::Entity).to_owned()).await?;
-    db.execute_unprepared(&format!("INSERT INTO sys_roles ({COLUMNS}) SELECT {COLUMNS} FROM sys_roles_old")).await?;
-    db.execute_unprepared("DROP TABLE sys_roles_old").await?;
+    db.execute_unprepared(&format!("ALTER TABLE {table} RENAME TO {table}_old")).await?;
+    manager.create_table(schema.create_table_from_entity(entity).to_owned()).await?;
+    db.execute_unprepared(&format!("INSERT INTO {table} ({columns}) SELECT {columns} FROM {table}_old")).await?;
+    db.execute_unprepared(&format!("DROP TABLE {table}_old")).await?;
     // The old table's indexes went with it.
-    for mut index in schema.create_index_from_entity(role::Entity) {
+    for mut index in schema.create_index_from_entity(entity) {
         manager.create_index(index.if_not_exists().to_owned()).await?;
     }
     Ok(())
