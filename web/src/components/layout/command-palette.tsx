@@ -1,6 +1,7 @@
 import {
   Keyboard, Languages, LayoutPanelLeft, Lock, LogOut, Maximize2, Minimize2, Moon, RotateCw, Settings2, Sun,
 } from 'lucide-react'
+import { defaultFilter } from 'cmdk'
 import { useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import {
@@ -67,14 +68,80 @@ export default function CommandPalette({ open, onOpenChange }: { open: boolean; 
   const go = (m: MenuNode) =>
     run(() => (isExternal(m) ? window.open(m.link!, '_blank', 'noreferrer') : navigate(menuHref(m))))
 
+  const pageValue = (m: MenuNode, key: string) => `${menuTitle(t, m.title)} ${m.title} ${m.path} ${key}`
   const pageItem = (m: MenuNode, key: string) => (
-    <CommandItem key={key} value={`${key} ${menuTitle(t, m.title)} ${m.title} ${m.path}`} onSelect={go(m)}>
+    <CommandItem key={key} value={pageValue(m, key)} onSelect={go(m)}>
       <MenuIcon name={m.icon} title={menuTitle(t, m.title)} />
       {menuTitle(t, m.title)}
       <span className="ml-auto truncate font-mono text-xs text-muted-foreground">{m.path}</span>
     </CommandItem>
   )
   const dark = resolvedTheme === 'dark'
+  // cmdk 1.1 sorts items within a group but not the groups themselves, so the first match it selects
+  // (what Enter runs) was always an action: typing "Users" opened Keyboard shortcuts. While searching,
+  // groups go in order of their best match instead.
+  const actionValues: string[] = []
+  const action = (value: string) => (actionValues.push(value), value)
+  const best = (values: string[]) => Math.max(0, ...values.map((v) => defaultFilter(v, search)))
+
+  const actionsGroup = (
+    <CommandGroup key="actions" heading={p.actions}>
+      <CommandItem value={action(`${dark ? p.lightTheme : p.darkTheme} theme dark light`)} onSelect={run(() => actions.toggleTheme(...centerOf(document.querySelector('[data-theme-toggle]'))))}>
+        {dark ? <Sun /> : <Moon />} {dark ? p.lightTheme : p.darkTheme}
+        <Shortcut id="theme" />
+      </CommandItem>
+      {(Object.keys(LOCALES) as Locale[]).filter((l) => l !== locale).map((l) => (
+        <CommandItem key={l} value={action(`${fmt(p.language, { name: LOCALES[l] })} language ${l}`)} onSelect={run(() => setLocale(l))}>
+          <Languages /> {fmt(p.language, { name: LOCALES[l] })}
+        </CommandItem>
+      ))}
+      {LAYOUT_MODES.map((mode) => (
+        <CommandItem
+          key={mode}
+          value={action(`${fmt(p.layoutMode, { name: t.settings.modes[mode] })} layout ${mode}`)}
+          data-checked={mode === layoutMode}
+          onSelect={run(() => useSettings.getState().set({ layoutMode: mode }))}
+        >
+          <LayoutPanelLeft /> {fmt(p.layoutMode, { name: t.settings.modes[mode] })}
+        </CommandItem>
+      ))}
+      <CommandItem value={action(`${p.refresh} refresh reload`)} onSelect={run(actions.refresh)}>
+        <RotateCw /> {p.refresh}
+        <Shortcut id="refresh" />
+      </CommandItem>
+      <CommandItem value={action(`${maximized ? p.restore : p.maximize} maximize restore`)} onSelect={run(actions.toggleMaximize)}>
+        {maximized ? <Minimize2 /> : <Maximize2 />} {maximized ? p.restore : p.maximize}
+        <Shortcut id="maximize" />
+      </CommandItem>
+      <CommandItem value={action(`${p.settings} settings preferences`)} onSelect={run(() => useSettingsSheet.getState().setOpen(true))}>
+        <Settings2 /> {p.settings}
+      </CommandItem>
+      <CommandItem value={action(`${t.layout.shortcuts} keyboard shortcuts help`)} onSelect={run(actions.openShortcuts)}>
+        <Keyboard /> {t.layout.shortcuts}
+        <Shortcut id="help" />
+      </CommandItem>
+      <CommandItem value={action(`${t.layout.lockScreen} lock`)} onSelect={run(actions.lock)}>
+        <Lock /> {t.layout.lockScreen}
+        <Shortcut id="lock" />
+      </CommandItem>
+      <CommandItem value={action(`${t.auth.logout} logout sign out`)} onSelect={run(() => void actions.signOut())}>
+        <LogOut /> {t.auth.logout}
+      </CommandItem>
+    </CommandGroup>
+  )
+  const pageGroups = groups.map(([group, items]) => {
+    const values = items.map((m) => pageValue(m, `page:${m.id}`))
+    const element = (
+      <CommandGroup key={`page:${group}`} heading={group ? menuTitle(t, group) : p.pages}>
+        {items.map((m) => pageItem(m, `page:${m.id}`))}
+      </CommandGroup>
+    )
+    return { element, score: search ? best(values) : 0 }
+  })
+  const ordered = [{ element: actionsGroup, score: search ? best(actionValues) : 0 }, ...pageGroups]
+    // Stable: with equal scores (or no search) actions stay first and pages keep the menu order.
+    .sort((a, b) => b.score - a.score)
+    .map((g) => g.element)
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title={t.layout.searchMenus} description={p.placeholder}>
@@ -86,54 +153,7 @@ export default function CommandPalette({ open, onOpenChange }: { open: boolean; 
           {!search && recent.length > 0 && (
             <CommandGroup heading={p.recent}>{recent.map((m) => pageItem(m, `recent:${m.path}`))}</CommandGroup>
           )}
-          <CommandGroup heading={p.actions}>
-            <CommandItem value={`${dark ? p.lightTheme : p.darkTheme} theme dark light`} onSelect={run(() => actions.toggleTheme(...centerOf(document.querySelector('[data-theme-toggle]'))))}>
-              {dark ? <Sun /> : <Moon />} {dark ? p.lightTheme : p.darkTheme}
-              <Shortcut id="theme" />
-            </CommandItem>
-            {(Object.keys(LOCALES) as Locale[]).filter((l) => l !== locale).map((l) => (
-              <CommandItem key={l} value={`${fmt(p.language, { name: LOCALES[l] })} language ${l}`} onSelect={run(() => setLocale(l))}>
-                <Languages /> {fmt(p.language, { name: LOCALES[l] })}
-              </CommandItem>
-            ))}
-            {LAYOUT_MODES.map((mode) => (
-              <CommandItem
-                key={mode}
-                value={`${fmt(p.layoutMode, { name: t.settings.modes[mode] })} layout ${mode}`}
-                data-checked={mode === layoutMode}
-                onSelect={run(() => useSettings.getState().set({ layoutMode: mode }))}
-              >
-                <LayoutPanelLeft /> {fmt(p.layoutMode, { name: t.settings.modes[mode] })}
-              </CommandItem>
-            ))}
-            <CommandItem value={`${p.refresh} refresh reload`} onSelect={run(actions.refresh)}>
-              <RotateCw /> {p.refresh}
-              <Shortcut id="refresh" />
-            </CommandItem>
-            <CommandItem value={`${maximized ? p.restore : p.maximize} maximize restore`} onSelect={run(actions.toggleMaximize)}>
-              {maximized ? <Minimize2 /> : <Maximize2 />} {maximized ? p.restore : p.maximize}
-              <Shortcut id="maximize" />
-            </CommandItem>
-            <CommandItem value={`${p.settings} settings preferences`} onSelect={run(() => useSettingsSheet.getState().setOpen(true))}>
-              <Settings2 /> {p.settings}
-            </CommandItem>
-            <CommandItem value={`${t.layout.shortcuts} keyboard shortcuts help`} onSelect={run(actions.openShortcuts)}>
-              <Keyboard /> {t.layout.shortcuts}
-              <Shortcut id="help" />
-            </CommandItem>
-            <CommandItem value={`${t.layout.lockScreen} lock`} onSelect={run(actions.lock)}>
-              <Lock /> {t.layout.lockScreen}
-              <Shortcut id="lock" />
-            </CommandItem>
-            <CommandItem value={`${t.auth.logout} logout sign out`} onSelect={run(() => void actions.signOut())}>
-              <LogOut /> {t.auth.logout}
-            </CommandItem>
-          </CommandGroup>
-          {groups.map(([group, items]) => (
-            <CommandGroup key={group || '_'} heading={group ? menuTitle(t, group) : p.pages}>
-              {items.map((m) => pageItem(m, `page:${m.id}`))}
-            </CommandGroup>
-          ))}
+          {ordered}
         </CommandList>
       </Command>
     </CommandDialog>

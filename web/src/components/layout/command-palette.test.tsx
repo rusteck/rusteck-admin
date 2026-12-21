@@ -2,6 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useLocale } from '@/i18n'
 import type { MenuNode } from '@/lib/types'
 import { useLock } from '@/stores/lock'
 import { useRecent } from '@/stores/recent'
@@ -43,6 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   useLock.setState({ locked: false, failures: 0 })
   useSettings.getState().reset()
+  useLocale.getState().setLocale('zh-CN')
 })
 
 describe('CommandPalette', () => {
@@ -69,6 +71,18 @@ describe('CommandPalette', () => {
     expect(useLock.getState().locked).toBe(true)
     await userEvent.click(screen.getByRole('option', { name: /布局：顶部菜单/ }))
     expect(useSettings.getState().layoutMode).toBe('horizontal')
+  })
+
+  it('puts the best match first, so Enter opens the page typed rather than a fuzzy action', async () => {
+    // In English "Users" also fuzzy-matches the action "Keyboard shortcuts keyboard shortcuts help".
+    useLocale.getState().setLocale('en')
+    const onOpenChange = renderPalette()
+    await screen.findByRole('option', { name: /Keyboard shortcuts/ })
+    await userEvent.type(screen.getByRole('combobox'), 'Users')
+    await waitFor(() => expect(screen.getAllByRole('option')[0].textContent).toContain('/users'))
+    await userEvent.keyboard('{Enter}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.getByTestId('where').textContent).toBe('/users')
   })
 
   it('shows this platform\'s keys next to actions', async () => {
