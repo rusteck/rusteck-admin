@@ -466,3 +466,68 @@ async fn captchas_are_limited_per_address() {
     assert_eq!(fetch("203.0.113.70").await, StatusCode::TOO_MANY_REQUESTS, "forged hops don't help");
     assert_eq!(fetch("203.0.113.71").await, StatusCode::OK, "other addresses are unaffected");
 }
+
+/// The lock screen's password check is not a sign-in: the token stays, nothing reaches the login
+/// log or the username's login limits, other sessions live on under single sign-in, and wrong
+/// passwords have a limit of their own.
+#[tokio::test]
+async fn unlock_checks_the_password_without_signing_in() {
+    use rusteck_server::api::auth::UNLOCK_MAX_FAILURES;
+    let security = rusteck_server::security::Security {
+        captcha_after_failures: Some(2),
+        max_login_failures: 3,
+        single_login: true,
+        ..Default::default()
+    };
+    let app = app_with(security, None).await;
+    let admin = login(&app, "admin").await;
+    let demo = login(&app, "demo").await;
+    let logged = || async {
+        let (_, logs) = call(&app, Method::GET, "/api/login-logs", Some(&admin), None).await;
+        logs["data"]["total"].as_u64().unwrap()
+    };
+    let before = logged().await;
+    let unlock = |token: Option<&'static str>, password: &'static str| {
+        let app = app.clone();
+        async move { call(&app, Method::POST, "/api/auth/unlock", token, Some(json!({"password": password}))).await }
+    };
+    let demo: &'static str = Box::leak(demo.into_boxed_str());
+
+    assert_eq!(unlock(None, "123456").await.0, StatusCode::UNAUTHORIZED);
+    for _ in 0..3 {
+        let (status, body) = unlock(Some(demo), "wrong").await;
+        assert_eq!((status, body["msg"].as_str()), (StatusCode::BAD_REQUEST, Some("wrong password")));
+    }
+    let (status, body) = unlock(Some(demo), "123456").await;
+    assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+    assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(demo), None).await.0, StatusCode::OK, "same token");
+    assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&admin), None).await.0, StatusCode::OK);
+    assert_eq!(logged().await, before, "no login log entries");
+
+    // The success cleared the count; past the limit even the right password is refused.
+    for _ in 0..UNLOCK_MAX_FAILURES {
+        assert_eq!(unlock(Some(demo), "wrong").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(unlock(Some(demo), "123456").await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(logged().await, before);
+
+    // Thirteen wrong unlocks, yet signing in needs no captcha and isn't locked out.
+    let (status, body) =
+        call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": "demo", "password": "123456"})))
+            .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// An API token has no screen to unlock.
+#[tokio::test]
+async fn api_tokens_cannot_unlock() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let body = json!({"name": "ci", "user_id": 1, "expires_days": 1});
+    let (status, made) = call(&app, Method::POST, "/api/api-tokens", Some(&admin), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let token = made["data"]["token"].as_str().unwrap();
+    let (status, _) =
+        call(&app, Method::POST, "/api/auth/unlock", Some(token), Some(json!({"password": "123456"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
