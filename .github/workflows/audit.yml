@@ -1,0 +1,51 @@
+name: Audit
+
+# Dependency checks. Kept apart from CI so the weekly run can report advisories published since the
+# last commit without rebuilding everything else.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Rust: RustSec advisories, licenses, banned/duplicate crates and crate sources (server/deny.toml).
+  # Blocking: a new advisory means upgrade, or add it to deny.toml's ignore list with a reason.
+  cargo-deny:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
+
+  # Front end: what ships to browsers (`--prod`) fails on high or critical advisories. Low and
+  # moderate ones, and anything in build/test tooling, are printed but don't fail: dev tooling never
+  # reaches users, and most of those reports are ReDoS-style issues with no upstream fix yet,
+  # which would otherwise block unrelated pull requests.
+  pnpm-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Production dependencies (fails on high/critical)
+        run: pnpm audit --prod --audit-level high
+      - name: All dependencies (report only)
+        run: pnpm audit || true
