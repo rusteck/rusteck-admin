@@ -177,9 +177,18 @@ pub struct Captcha {
     pub image: String,
 }
 
-/// New captcha image (valid 5 minutes, single use)
+/// Captchas one client address may fetch per minute: a person needs a few, a script filling the
+/// store needs millions.
+pub const CAPTCHAS_PER_MINUTE: u64 = 30;
+
+/// New captcha image (valid 5 minutes, single use); 429 past [`CAPTCHAS_PER_MINUTE`] per address
 #[utoipa::path(get, path = "/auth/captcha", tag = "auth", responses((status = 200, body = Captcha)))]
-async fn captcha(State(state): State<AppState>) -> ApiResult<Captcha> {
+async fn captcha(State(state): State<AppState>, client: ClientInfo) -> ApiResult<Captcha> {
+    if let Some(ip) = client.limit_key()
+        && state.kv.incr(&format!("captcha-rate:{ip}"), std::time::Duration::from_secs(60)).await? > CAPTCHAS_PER_MINUTE
+    {
+        return Err(AppError::TooManyRequests("too many captchas requested; try again in a minute".into()));
+    }
     use captcha::{
         Captcha as Image,
         filters::{Noise, Wave},
@@ -377,9 +386,7 @@ async fn change_password(
     if current.via_api_token() {
         return Err(AppError::Forbidden("API tokens cannot change the password".into()));
     }
-    if req.new_password.len() < 6 {
-        return Err(AppError::bad_request("password must be at least 6 characters"));
-    }
+    crate::auth::validate_password(&req.new_password).map_err(AppError::bad_request)?;
     let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
     if !verify_password(&req.old_password, &u.password).await {
         return Err(AppError::bad_request("old password is incorrect"));

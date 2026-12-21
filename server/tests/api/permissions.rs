@@ -69,7 +69,7 @@ async fn guards_on_users_roles_and_menus() {
     let (status, _) = call(&app, Method::DELETE, "/api/users/1", Some(&admin), None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "cannot delete yourself");
 
-    let new_user = json!({"username": "tom", "password": "123456", "nickname": ""});
+    let new_user = json!({"username": "tom", "password": "12345678", "nickname": ""});
     let (status, _) = call(&app, Method::POST, "/api/users", Some(&admin), Some(new_user.clone())).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, Method::POST, "/api/users", Some(&admin), Some(new_user)).await;
@@ -328,7 +328,7 @@ async fn dept_tree_data_scope_limits_users() {
         call(&app, Method::POST, "/api/departments", Some(&admin), Some(dept_body("Engineering", Some(hq_id)))).await;
     let eng_id = eng["data"].as_i64().unwrap();
 
-    let user_body = |username: &str, dept: i64| json!({"username": username, "password": "123456", "nickname": username, "dept_id": dept, "role_ids": []});
+    let user_body = |username: &str, dept: i64| json!({"username": username, "password": "12345678", "nickname": username, "dept_id": dept, "role_ids": []});
     call(&app, Method::POST, "/api/users", Some(&admin), Some(user_body("hq_mgr", hq_id))).await;
     call(&app, Method::POST, "/api/users", Some(&admin), Some(user_body("eng_staff", eng_id))).await;
 

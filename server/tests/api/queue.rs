@@ -298,7 +298,7 @@ async fn notifications_arrive_live_and_stay_private() {
 async fn a_tenant_notifies_only_its_own_people() {
     let app = app().await;
     let admin = login(&app, "admin").await;
-    let body = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "123456"});
+    let body = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "12345678"});
     call(&app, Method::POST, "/api/tenants", Some(&admin), Some(body)).await;
     let acme = login(&app, "acme_admin").await;
     let all = json!({"title": "Hi", "all": true});

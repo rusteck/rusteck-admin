@@ -50,7 +50,7 @@ async fn setup() -> Setup {
         Method::POST,
         "/api/users",
         Some(&admin),
-        Some(json!({"username": "mallory", "password": "123456", "nickname": "", "role_ids": [ops]})),
+        Some(json!({"username": "mallory", "password": "12345678", "nickname": "", "role_ids": [ops]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -131,7 +131,7 @@ async fn non_admin_cannot_assign_roles_beyond_their_own() {
     put(&s.app, &s.admin, &format!("/api/roles/{auditor}/apis"), json!({"ids": [delete_user]}), StatusCode::OK).await;
 
     let new_user =
-        |name: &str, roles: Value| json!({"username": name, "password": "123456", "nickname": "", "role_ids": roles});
+        |name: &str, roles: Value| json!({"username": name, "password": "12345678", "nickname": "", "role_ids": roles});
     let (status, body) =
         call(&s.app, Method::POST, "/api/users", Some(&s.mallory), Some(new_user("eve", json!([auditor])))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -183,8 +183,63 @@ async fn admin_still_grants_and_assigns_anything() {
         Method::POST,
         "/api/users",
         Some(&s.admin),
-        Some(json!({"username": "root2", "password": "123456", "nickname": "", "role_ids": [admin_role]})),
+        Some(json!({"username": "root2", "password": "12345678", "nickname": "", "role_ids": [admin_role]})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A platform user allowed to create tenants hands the new tenant's admin no more than they hold:
+/// a template role beyond them is refused, the default package is cut down to their own grants.
+#[tokio::test]
+async fn non_admin_cannot_seed_a_tenant_with_more_than_they_hold() {
+    let s = setup().await;
+    let mut apis = Vec::new();
+    for (method, path) in OPS_APIS.iter().chain(&[("POST", "/api/tenants")]) {
+        apis.push(api_id(&s.app, &s.admin, method, path).await);
+    }
+    put(&s.app, &s.admin, &format!("/api/roles/{}/apis", s.ops), json!({"ids": apis}), StatusCode::OK).await;
+    // "wide" may delete users, which ops can't.
+    let (_, body) =
+        call(&s.app, Method::POST, "/api/roles", Some(&s.admin), Some(json!({"name": "Wide", "code": "wide"}))).await;
+    let wide = body["data"].clone();
+    let delete_user = api_id(&s.app, &s.admin, "DELETE", "/api/users/{id}").await;
+    put(&s.app, &s.admin, &format!("/api/roles/{wide}/apis"), json!({"ids": [delete_user]}), StatusCode::OK).await;
+    let admin_role = role_id(&s.app, &s.admin, "admin").await;
+
+    let tenant = |code: &str, template: Value| {
+        json!({"code": code, "name": code, "admin_username": format!("{code}_admin"),
+               "admin_password": USER_PASSWORD, "template_role_id": template})
+    };
+    for template in [wide.clone(), admin_role] {
+        let (status, body) =
+            call(&s.app, Method::POST, "/api/tenants", Some(&s.mallory), Some(tenant("t_beyond", template))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let (_, list) = call(&s.app, Method::GET, "/api/tenants", Some(&s.admin), None).await;
+    assert_eq!(list["data"]["total"], 0, "nothing was created: {list}");
+
+    // Their own role as the template is fine.
+    let (status, body) =
+        call(&s.app, Method::POST, "/api/tenants", Some(&s.mallory), Some(tenant("t_ops", s.ops.clone()))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The default package, cut down to what ops holds.
+    let (status, body) =
+        call(&s.app, Method::POST, "/api/tenants", Some(&s.mallory), Some(tenant("t_default", Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let t_admin = login(&s.app, "t_default_admin").await;
+    let (status, _) = call(&s.app, Method::GET, "/api/users", Some(&t_admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&s.app, Method::GET, "/api/departments", Some(&t_admin), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "ops never had departments");
+
+    // A platform admin isn't limited: any platform template, and the full default package.
+    let (status, body) = call(&s.app, Method::POST, "/api/tenants", Some(&s.admin), Some(tenant("t_wide", wide))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) =
+        call(&s.app, Method::POST, "/api/tenants", Some(&s.admin), Some(tenant("t_full", Value::Null))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let full = login(&s.app, "t_full_admin").await;
+    let (status, _) = call(&s.app, Method::GET, "/api/departments", Some(&full), None).await;
+    assert_eq!(status, StatusCode::OK);
 }

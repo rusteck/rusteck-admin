@@ -8,6 +8,18 @@ use chrono::Utc;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 
+/// Fewest characters (Unicode scalar values, not bytes) a password may have.
+pub const MIN_PASSWORD_CHARS: usize = 8;
+
+/// The one password rule every way of setting a password goes through: setup, reset by code, change
+/// own, create/reset/import users, a new tenant's admin. Counts characters, so `密码` is two.
+pub fn validate_password(password: &str) -> Result<(), String> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(format!("password must be at least {MIN_PASSWORD_CHARS} characters"));
+    }
+    Ok(())
+}
+
 /// Hashes a password with Argon2.
 ///
 /// Argon2 is deliberately slow (tens of milliseconds and ~19 MiB per call in release builds), so
@@ -128,6 +140,17 @@ impl Jwt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords_need_eight_characters_not_bytes() {
+        assert!(validate_password("1234567").is_err());
+        assert!(validate_password("").is_err());
+        assert!(validate_password("12345678").is_ok());
+        // Seven characters but 21 bytes: still too short.
+        assert!(validate_password("密码密码密码密").is_err());
+        assert!(validate_password("密码密码密码密码").is_ok());
+        assert_eq!(validate_password("123456").unwrap_err(), "password must be at least 8 characters");
+    }
 
     #[tokio::test]
     async fn password_roundtrip() {

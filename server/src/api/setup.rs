@@ -69,6 +69,9 @@ pub struct SetupReq {
     pub email: Option<String>,
     /// Keep the `demo` account.
     pub keep_demo: bool,
+    /// The kept `demo` account's new password (required with `keep_demo`: the seeded one is public).
+    #[serde(default)]
+    pub demo_password: Option<String>,
     /// The setup token from the server log or `SETUP_TOKEN`.
     #[serde(default)]
     pub token: String,
@@ -97,17 +100,31 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
     if username.len() < 3 || !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-') {
         return Err(AppError::bad_request("username: at least 3 letters, digits, _ . or -"));
     }
-    if req.password.chars().count() < 8 {
-        return Err(AppError::bad_request("password must be at least 8 characters"));
-    }
-    if req.password == "123456" || req.password.eq_ignore_ascii_case(username) {
+    crate::auth::validate_password(&req.password).map_err(AppError::bad_request)?;
+    if req.password.eq_ignore_ascii_case(username) {
         return Err(AppError::bad_request("choose a less guessable password"));
     }
+    // The seeded demo password is in the docs: a kept demo account gets a new one.
+    let demo_password = match (req.keep_demo, req.demo_password.as_deref()) {
+        (false, _) => None,
+        (true, None | Some("")) => return Err(AppError::bad_request("set a new password for the kept demo account")),
+        (true, Some(p)) => {
+            crate::auth::validate_password(p).map_err(|e| AppError::bad_request(format!("demo {e}")))?;
+            if p.eq_ignore_ascii_case("demo") || p == req.password {
+                return Err(AppError::bad_request("choose a different password for the demo account"));
+            }
+            Some(p.to_owned())
+        }
+    };
     if req.site_name.trim().is_empty() {
         return Err(AppError::bad_request("site name is required"));
     }
     let hash =
         hash_password(&req.password).await.map_err(|e| AppError::internal(std::io::Error::other(e.to_string())))?;
+    let demo_hash = match &demo_password {
+        Some(p) => Some(hash_password(p).await.map_err(|e| AppError::internal(std::io::Error::other(e.to_string())))?),
+        None => None,
+    };
     let now = Utc::now();
     let txn = state.db.begin().await?;
     // Claim the wizard: only the first request flips the flag.
@@ -131,9 +148,18 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
         return Err(AppError::Conflict(format!("user {username} already exists")));
     }
     let demo = user::Entity::find().filter(user::Column::Username.eq("demo")).one(&txn).await?;
-    if let Some(demo) = demo.filter(|_| !req.keep_demo) {
-        user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(demo.id)).exec(&txn).await?;
-        user::Entity::delete_by_id(demo.id).exec(&txn).await?;
+    match (demo, demo_hash) {
+        (Some(demo), Some(hash)) => {
+            let mut am = demo.into_active_model();
+            am.password = Set(hash);
+            am.updated_at = Set(now.into());
+            am.update(&txn).await?;
+        }
+        (Some(demo), None) => {
+            user_role::Entity::delete_many().filter(user_role::Column::UserId.eq(demo.id)).exec(&txn).await?;
+            user::Entity::delete_by_id(demo.id).exec(&txn).await?;
+        }
+        (None, _) => {}
     }
     // Drop every API token from before setup (JWT sessions alone are not enough).
     crate::entity::api_token::Entity::delete_many().exec(&txn).await?;
