@@ -200,7 +200,7 @@ rusteck-admin/
 ### Permission pipeline
 
 ```text
-request → require_auth → operation log (writes) → require_permission → handler
+request → require_auth → demo guard (DEMO_MODE only) → operation log (writes) → require_permission → handler
 ```
 
 Tiers: **public** → **session** → **protected** (granted API).
@@ -226,7 +226,9 @@ Tiers: **public** → **session** → **protected** (granted API).
 
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# dependency audit (the Audit workflow): needs cargo-deny installed
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 Latency smoke: `./scripts/bench.sh` (set `BENCH_TOKEN` to include auth-only endpoints such as `/api/metrics`) — see [docs/benchmark.md](docs/benchmark.md).
@@ -263,9 +265,9 @@ Environment variables (or `server/.env`):
 | `QUEUE_WORKERS` | `4` | `0` = leave queue to other instances |
 | `REDIS_URL` | unset | multi-instance shared captchas / cache events |
 | `SETUP_TOKEN` | random per start | first-run wizard |
-| `ANTHROPIC_API_KEY` | unset | AI assist (Claude) |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | unset / Anthropic | AI assist (Claude); base URL for a proxy |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | unset / OpenAI | OpenAI-compatible AI |
-| `AI_MODEL` / `AI_PROVIDER` | `claude-opus-5-5` / – | |
+| `AI_MODEL` / `AI_PROVIDER` | `claude-opus-5-5` / – | model (required with OpenAI); `anthropic` or `openai` when both keys are set |
 | `CODEGEN_ROOT` | unset | write generated code; **dev only**: outside a debug build with `RUSTECK_DEV=1` the server logs a warning and the server monitor shows it |
 | `RUST_LOG` | `rusteck_server=info,tower_http=info` | |
 

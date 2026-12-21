@@ -40,10 +40,11 @@ pub async fn list(state: &AppState, current: &CurrentUser) -> Result<Vec<Positio
         .collect())
 }
 
-async fn validate_code(state: &AppState, tenant_id: i64, code: &str, self_id: Option<i64>) -> Result<(), AppError> {
+/// Codes are unique across the installation (`sys_positions.code` is a unique column), like role
+/// codes: checking only within the tenant let a clash reach the database as a 500.
+async fn validate_code(state: &AppState, code: &str, self_id: Option<i64>) -> Result<(), AppError> {
     let clash = position::Entity::find()
         .filter(position::Column::Code.eq(code))
-        .filter(position::Column::TenantId.eq(tenant_id))
         .filter(position::Column::Id.ne(self_id.unwrap_or(0)))
         .count(&state.db)
         .await?;
@@ -60,7 +61,7 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: PositionReq) -
         return Err(AppError::bad_request("name and code are required"));
     }
     let tenant_id = tenant::for_new(current, None);
-    validate_code(state, tenant_id, &code, None).await?;
+    validate_code(state, &code, None).await?;
     let now = Utc::now();
     let created = position::ActiveModel {
         tenant_id: Set(tenant_id),
@@ -84,7 +85,7 @@ pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: Posit
         return Err(AppError::bad_request("name and code are required"));
     }
     let p = find(state, current, id).await?;
-    validate_code(state, p.tenant_id, &code, Some(id)).await?;
+    validate_code(state, &code, Some(id)).await?;
     let mut am = p.into_active_model();
     am.name = Set(name);
     am.code = Set(code);

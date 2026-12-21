@@ -14,7 +14,8 @@ use crate::{
     state::AppState,
 };
 
-const KEY: &str = "system.config";
+/// The parameter the settings are saved in (also carried by configuration bundles).
+pub const KEY: &str = "system.config";
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -71,6 +72,11 @@ impl SystemConfig {
         state.jwt.set_expire_hours(self.session_hours);
         state.storage.set_max_bytes(self.upload_max_mb as usize * 1024 * 1024);
     }
+}
+
+/// Checks a saved value as [`update_config`] would, for values that arrive another way (bundles).
+pub fn check(raw: &str) -> Result<(), String> {
+    serde_json::from_str::<SystemConfig>(raw).map_err(|e| e.to_string())?.validate()
 }
 
 /// Applies saved settings at startup. A bad saved value is skipped with a warning.

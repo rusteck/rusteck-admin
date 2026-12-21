@@ -459,6 +459,11 @@ async fn import(
     if bundle.format != FORMAT || bundle.version != 1 {
         return Err(AppError::bad_request("not a rusteck configuration file (version 1)"));
     }
+    // System Settings travel as a parameter; refuse values the settings page would refuse.
+    let settings = bundle.params.iter().flatten().find(|p| p.key == super::sysconfig::KEY);
+    if let Some(p) = settings {
+        super::sysconfig::check(&p.value).map_err(|e| AppError::bad_request(format!("system settings: {e}")))?;
+    }
     let mut report = ImportReport { dry_run: q.dry_run, ..Default::default() };
     let txn = state.db.begin().await?;
     if let Some(menus) = &bundle.menus {
@@ -475,6 +480,11 @@ async fn import(
     } else {
         txn.commit().await?;
         state.cache.invalidate();
+        // Apply imported settings now, here and on other instances, as the settings page does.
+        if settings.is_some() {
+            super::sysconfig::load(&state).await?;
+            state.kv.publish(crate::kv::Event::Settings);
+        }
     }
     ok(report)
 }
