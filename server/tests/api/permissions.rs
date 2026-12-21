@@ -393,3 +393,103 @@ async fn system_pages_are_grouped_in_the_menu() {
     let top: Vec<&str> = tree["data"].as_array().unwrap().iter().map(|m| m["path"].as_str().unwrap()).collect();
     assert!(!top.contains(&"/dev"), "{top:?}");
 }
+
+/// Only writes the auth and permission caches depend on drop cached entries, and only the entries
+/// they touch. A user disabled behind the API's back stays signed in (cached) until a write that
+/// concerns them; notifications, profiles, menus or other users' changes leave the entry alone.
+#[tokio::test]
+async fn writes_drop_only_the_cache_entries_they_touch() {
+    use sea_orm::ConnectionTrait;
+    let db = test_db().await;
+    let app = build_app_with(db.clone(), Jwt::new("test-secret", 1), test_settings()).await.unwrap();
+    let admin = login(&app, "admin").await;
+    let user_role = role_id(&app, &admin, "user").await;
+    let tom = json!({"username": "tom", "password": "123456", "nickname": "Tom"});
+    let (_, created) = call(&app, Method::POST, "/api/users", Some(&admin), Some(tom)).await;
+    let tom = created["data"].as_i64().unwrap();
+    let (_, created) =
+        call(&app, Method::POST, "/api/roles", Some(&admin), Some(json!({"name": "Temp", "code": "temp"}))).await;
+    let temp_role = created["data"].as_i64().unwrap();
+
+    let demo = login(&app, "demo").await;
+    let me = |token: String| {
+        let app = app.clone();
+        async move { call(&app, Method::GET, "/api/auth/me", Some(&token), None).await.0 }
+    };
+    assert_eq!(me(demo.clone()).await, StatusCode::OK, "cached now");
+    db.execute_unprepared("UPDATE sys_users SET enabled = false WHERE username = 'demo'").await.unwrap();
+
+    let unrelated = [
+        (Method::PUT, "/api/notifications/read".to_owned(), json!({})),
+        (Method::PUT, "/api/auth/profile".to_owned(), json!({"nickname": "Administrator"})),
+        (
+            Method::POST,
+            "/api/menus".to_owned(),
+            json!({"parent_id": 0, "title": "Extra", "path": "/extra", "sort": 99, "hidden": false}),
+        ),
+        (
+            Method::PUT,
+            format!("/api/users/{tom}"),
+            json!({"username": "tom", "nickname": "Tommy", "enabled": true, "role_ids": []}),
+        ),
+        (Method::PUT, format!("/api/roles/{temp_role}/apis"), json!({"ids": []})),
+    ];
+    for (method, uri, body) in unrelated {
+        let (status, res) = call(&app, method, &uri, Some(&admin), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}: {res}");
+        assert_eq!(me(demo.clone()).await, StatusCode::OK, "{uri} left demo's cached entry alone");
+    }
+    // Demo's own session write is no reason either.
+    let (status, _) = call(&app, Method::PUT, "/api/notifications/read", Some(&demo), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // A change to a role demo holds reloads demo, and sees the account is disabled.
+    let (status, _) =
+        call(&app, Method::PUT, &format!("/api/roles/{user_role}/apis"), Some(&admin), Some(json!({"ids": []}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me(demo).await, StatusCode::FORBIDDEN);
+}
+
+/// Taking a permission away applies on the next request, however it is taken away.
+#[tokio::test]
+async fn revoked_permissions_apply_immediately() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let user_role = role_id(&app, &admin, "user").await;
+    let list = api_id(&app, &admin, "GET", "/api/users").await;
+    let demo = login(&app, "demo").await;
+    let grant = |ids: Value| {
+        let (app, admin, role) = (app.clone(), admin.clone(), user_role.clone());
+        async move {
+            let uri = format!("/api/roles/{role}/apis");
+            assert_eq!(call(&app, Method::PUT, &uri, Some(&admin), Some(json!({"ids": ids}))).await.0, StatusCode::OK);
+        }
+    };
+    let can_list = || {
+        let (app, demo) = (app.clone(), demo.clone());
+        async move { call(&app, Method::GET, "/api/users", Some(&demo), None).await.0 == StatusCode::OK }
+    };
+
+    grant(json!([list])).await;
+    assert!(can_list().await);
+    grant(json!([])).await;
+    assert!(!can_list().await, "grant withdrawn");
+
+    grant(json!([list])).await;
+    assert!(can_list().await);
+    let (_, users) = call(&app, Method::GET, "/api/users?keyword=demo", Some(&admin), None).await;
+    let demo_id = users["data"]["list"][0]["id"].clone();
+    let body = json!({"username": "demo", "nickname": "Demo", "enabled": true, "role_ids": []});
+    assert_eq!(
+        call(&app, Method::PUT, &format!("/api/users/{demo_id}"), Some(&admin), Some(body)).await.0,
+        StatusCode::OK
+    );
+    assert!(!can_list().await, "role taken from the user");
+
+    let body = json!({"username": "demo", "nickname": "Demo", "enabled": true, "role_ids": [user_role]});
+    call(&app, Method::PUT, &format!("/api/users/{demo_id}"), Some(&admin), Some(body)).await;
+    assert!(can_list().await);
+    let (status, _) = call(&app, Method::DELETE, &format!("/api/roles/{user_role}"), Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!can_list().await, "role deleted");
+}

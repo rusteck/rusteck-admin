@@ -49,7 +49,7 @@ use crate::{
     middleware::{
         auth::require_auth,
         demo, oplog,
-        permission::{invalidate_on_write, require_permission},
+        permission::{Owns, invalidate_on_write, require_permission},
     },
     state::{AppState, RouteInfo},
 };
@@ -96,18 +96,23 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(ai::session_routes())
         .merge(notifications::session_routes())
         .merge(exports::session_routes())
-        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), demo::guard))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
+    // Only writes the auth and permission caches read drop cached entries. Menus, departments
+    // and data scope are read from the database per request; tenants, API tokens, sign-in and
+    // settings drop what they change in their handlers.
+    let owns = |router: OpenApiRouter<AppState>, owns: Owns| {
+        router.route_layer(from_fn_with_state((state.clone(), owns), invalidate_on_write))
+    };
     let protected = OpenApiRouter::new()
-        .merge(users::routes())
+        .merge(owns(users::routes(), Owns::Users))
         .merge(departments::routes())
         .merge(positions::routes())
-        .merge(roles::routes())
+        .merge(owns(roles::routes(), Owns::Roles))
         .merge(menus::routes())
-        .merge(apis::routes())
+        .merge(owns(apis::routes(), Owns::Apis))
         .merge(logs::routes())
         .merge(login_logs::routes())
         .merge(error_logs::routes())
@@ -134,9 +139,9 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(health::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));
     let _ = state.protected_routes.set(protected_routes);
-    // Layers run bottom-up: auth, then the demo guard, then operation log, then the permission check.
+    // Layers run bottom-up: auth, then the demo guard, then operation log, then the permission check
+    // (cache invalidation, per router above, runs innermost).
     let protected = protected
-        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), require_permission))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), demo::guard))

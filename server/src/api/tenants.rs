@@ -271,7 +271,7 @@ async fn update_tenant(
     am.updated_at = Set(Utc::now().into());
     am.update(&state.db).await?;
     // Cached sign-ins carry the tenant's standing.
-    state.cache.invalidate();
+    state.cache.invalidate_for(crate::security::Stale::Tenant(id));
     ok_empty()
 }
 
