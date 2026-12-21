@@ -115,12 +115,11 @@ pnpm dev
 
 ## 方式 C：生产部署（单二进制）
 
-1. 构建前端：`cd web && pnpm build`
+1. 构建前端：`cd web && pnpm build`（必须先做：release 构建会把 `web/dist` 编进二进制）
 2. 构建后端：`cd server && cargo build --release`
-3. 运行：
+3. 运行（只需这一个文件；如需改用磁盘上的另一份前端，再设 `STATIC_DIR`）：
 
 ```bash
-export STATIC_DIR=../web/dist
 export JWT_SECRET='请换成足够长的随机串'
 export DATABASE_URL='postgres://…'
 ./server/target/release/rusteck-server
