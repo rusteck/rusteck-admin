@@ -33,10 +33,12 @@ cd web && pnpm install && pnpm dev
 ## C. Production (one binary)
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # first: the release build embeds web/dist
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+The front end is compiled into the binary; `STATIC_DIR=…` serves another build from disk instead. See [README · Production](../README.md#33-production).
 
 ## D. Deploy to Render
 

@@ -34,9 +34,6 @@ services:
       # Token for the first-run setup wizard: read it under the service's Environment tab.
       - key: SETUP_TOKEN
         generateValue: true
-      # Built web app inside the image (already the image default; kept explicit).
-      - key: STATIC_DIR
-        value: /app/web
 
 databases:
   - name: rusteck-db

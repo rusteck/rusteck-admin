@@ -12,7 +12,7 @@ pub struct Config {
     pub server_addr: String,
     pub jwt_secret: String,
     pub jwt_expire_hours: i64,
-    /// Built front end (`web/dist`) to serve from `/`; unset in development.
+    /// A built front end (`web/dist`) to serve from `/` instead of the one in the binary.
     pub static_dir: Option<String>,
     pub settings: crate::Settings,
 }
