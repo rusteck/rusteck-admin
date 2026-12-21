@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { clearTabs, moveTab, type PageTab, pinnedFirst, pinTab, useTabs } from './tabs'
+import { useSettings } from './settings'
+import { capTabs, clearTabs, moveTab, moveTabsStorage, type PageTab, pinnedFirst, pinTab, useTabs } from './tabs'
 
 const tab = (path: string): PageTab => ({ path, title: path.slice(1) })
 const paths = (tabs: PageTab[]) => tabs.map((t) => t.path)
@@ -176,5 +177,66 @@ describe('useTabs pinning and titles', () => {
     useTabs.getState().setTitle('/a', 'A1')
     clearTabs()
     expect(useTabs.getState()).toMatchObject({ tabs: [], titles: {} })
+  })
+})
+
+describe('capTabs', () => {
+  it('closes the leftmost unpinned tabs beyond the limit, never the one just opened', () => {
+    const tabs = [{ ...tab('/a'), pinned: true }, tab('/b'), tab('/c'), tab('/d')]
+    expect(paths(capTabs(tabs, 3, '/d'))).toEqual(['/a', '/c', '/d'])
+    expect(paths(capTabs(tabs, 2, '/b'))).toEqual(['/a', '/b'])
+  })
+
+  it('keeps everything without a limit or within it', () => {
+    expect(capTabs(ABCD, 0, '/d')).toBe(ABCD)
+    expect(capTabs(ABCD, 4, '/d')).toBe(ABCD)
+  })
+
+  it('cannot close pinned tabs, so they may stay above the limit', () => {
+    const pinned = ABCD.map((t) => ({ ...t, pinned: true }))
+    expect(paths(capTabs([...pinned, tab('/e')], 2, '/e'))).toEqual(['/a', '/b', '/c', '/d', '/e'])
+  })
+})
+
+describe('tab limit and owner', () => {
+  beforeEach(() => {
+    clearTabs()
+    useTabs.setState({ owner: undefined })
+    useSettings.getState().set({ maxTabs: 0, persistTabs: false })
+  })
+
+  it('opening past maxTabs closes the oldest unpinned tab and its custom title', () => {
+    useSettings.getState().set({ maxTabs: 2 })
+    const { open, setTitle } = useTabs.getState()
+    open(tab('/a'))
+    setTitle('/a', 'Edit A')
+    open(tab('/b'))
+    open(tab('/c'))
+    expect(paths(useTabs.getState().tabs)).toEqual(['/b', '/c'])
+    expect(useTabs.getState().titles).toEqual({})
+  })
+
+  it('keeps the tabs of the same user and empties them for another one', () => {
+    useTabs.getState().open(tab('/a'))
+    useTabs.getState().claim(1)
+    expect(paths(useTabs.getState().tabs)).toEqual(['/a'])
+    useTabs.getState().claim(1)
+    expect(paths(useTabs.getState().tabs)).toEqual(['/a'])
+    useTabs.getState().claim(2)
+    expect(useTabs.getState().tabs).toEqual([])
+  })
+
+  it('saves to localStorage only with persistTabs', () => {
+    useTabs.getState().open(tab('/a'))
+    expect(sessionStorage.getItem('rusteck-tabs')).toContain('/a')
+    expect(localStorage.getItem('rusteck-tabs')).toBeNull()
+    useSettings.getState().set({ persistTabs: true })
+    moveTabsStorage()
+    expect(localStorage.getItem('rusteck-tabs')).toContain('/a')
+    expect(sessionStorage.getItem('rusteck-tabs')).toBeNull()
+    useSettings.getState().set({ persistTabs: false })
+    moveTabsStorage()
+    expect(localStorage.getItem('rusteck-tabs')).toBeNull()
+    expect(sessionStorage.getItem('rusteck-tabs')).toContain('/a')
   })
 })

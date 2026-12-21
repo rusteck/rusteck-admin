@@ -12,6 +12,23 @@ use tower::ServiceExt;
 
 use crate::common::*;
 
+/// A writable code generator outside development shows on the server monitor.
+#[tokio::test]
+async fn server_monitor_warns_about_codegen_root_outside_development() {
+    let settings = rusteck_server::Settings { codegen_root: Some(std::env::temp_dir()), ..test_settings() };
+    let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
+    let admin = login(&app, "admin").await;
+    let (status, body) = call(&app, Method::GET, "/api/system/server", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let warnings = body["data"]["warnings"].as_array().unwrap();
+    if rusteck_server::codegen::is_dev() {
+        assert!(warnings.is_empty(), "RUSTECK_DEV=1 on a debug build is development: {warnings:?}");
+    } else {
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].as_str().unwrap().contains("CODEGEN_ROOT"), "{warnings:?}");
+    }
+}
+
 #[tokio::test]
 async fn server_monitor_is_permission_checked() {
     let app = app().await;
@@ -23,6 +40,7 @@ async fn server_monitor_is_permission_checked() {
     let backend = std::env::var("TEST_DATABASE_URL")
         .map_or("Sqlite", |u| if u.starts_with("mysql") { "MySql" } else { "Postgres" });
     assert_eq!(body["data"]["process"]["database"], backend);
+    assert_eq!(body["data"]["warnings"], json!([]), "nothing to warn about by default");
 
     let demo = login(&app, "demo").await;
     let (status, _) = call(&app, Method::GET, "/api/system/server", Some(&demo), None).await;
@@ -94,6 +112,39 @@ async fn setup_wizard_runs_once_and_replaces_defaults() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Keeping the demo account means giving it a new password: the seeded `123456` is public.
+#[tokio::test]
+async fn setup_keeps_demo_only_with_a_new_password() {
+    let app =
+        rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), test_settings_pending_setup())
+            .await
+            .unwrap();
+    let req = |demo: Option<&str>| {
+        json!({"site_name": "Acme", "username": "root", "nickname": "", "password": "correct horse",
+               "keep_demo": true, "demo_password": demo})
+    };
+    for (demo, why) in [
+        (None, "missing"),
+        (Some(""), "empty"),
+        (Some("123456"), "too short"),
+        (Some("1234567"), "7 chars"),
+        (Some("demo"), "the username"),
+        (Some("correct horse"), "the admin's"),
+    ] {
+        let (status, body) = call(&app, Method::POST, "/api/setup", None, Some(req(demo))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{why}: {body}");
+    }
+    let (_, pending) = call(&app, Method::GET, "/api/setup", None, None).await;
+    assert_eq!(pending["data"]["required"], true, "a refused request changes nothing");
+    let (status, body) = call(&app, Method::POST, "/api/setup", None, Some(req(Some("密码密码密码密码")))).await;
+    assert_eq!(status, StatusCode::OK, "eight characters, whatever their bytes: {body}");
+    let login = |p: &'static str| json!({"username": "demo", "password": p});
+    let (status, _) = call(&app, Method::POST, "/api/auth/login", None, Some(login("123456"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "the seeded demo password is gone");
+    let (status, body) = call(&app, Method::POST, "/api/auth/login", None, Some(login("密码密码密码密码"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test]
 async fn setup_token_is_required_when_configured() {
     let settings =
@@ -103,7 +154,7 @@ async fn setup_token_is_required_when_configured() {
     assert_eq!(status["data"]["token_required"], true);
     let req = |token: &str| {
         json!({"site_name": "Acme", "username": "root", "nickname": "", "password": "correct horse",
-               "keep_demo": true, "token": token})
+               "keep_demo": true, "demo_password": "demo pass 2", "token": token})
     };
     for wrong in ["", "s3t-up-t0keN", "s3t-up-t0ken-and-more"] {
         let (status, _) = call(&app, Method::POST, "/api/setup", None, Some(req(wrong))).await;

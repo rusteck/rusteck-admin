@@ -24,6 +24,7 @@ pub mod security;
 pub mod seed;
 pub mod state;
 pub mod storage;
+pub mod web;
 
 /// Compatibility: prefer `crate::scope::{tenant, datascope, query}` in new code.
 pub use scope::{datascope, tenant};
@@ -59,7 +60,6 @@ pub struct Settings {
     pub plugins: Vec<Arc<dyn plugins::Plugin>>,
     /// Repository root the code generator writes into; `None` keeps it read-only (preview only).
     pub codegen_root: Option<std::path::PathBuf>,
-    /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
     /// Outgoing mail; `None` turns off what needs it (password reset).
     pub mailer: Option<Arc<mail::Mailer>>,
     /// A public demo: the login page shows the demo accounts, and writes that would lock other
@@ -67,9 +67,12 @@ pub struct Settings {
     pub demo: bool,
     /// Accounts published on a demo's login page (`DEMO_ACCOUNTS`); they can't be changed there.
     pub demo_accounts: Vec<state::DemoAccount>,
+    /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
     pub setup_token: Option<String>,
     /// Redis for state shared between instances (`REDIS_URL`); `None` keeps it in memory.
     pub redis_url: Option<String>,
+    /// Reverse proxies whose `X-Forwarded-For` is believed (`TRUSTED_PROXIES`); empty: none.
+    pub trusted_proxies: client::TrustedProxies,
     /// More databases by alias (`DATABASE_URL_<ALIAS>`), for plugins that keep their data apart.
     pub databases: std::collections::BTreeMap<String, DatabaseConnection>,
     /// The AI model behind "generate with AI"; `None` hides those buttons.
@@ -99,6 +102,7 @@ impl Default for Settings {
             demo_accounts: Vec::new(),
             setup_token: None,
             redis_url: None,
+            trusted_proxies: client::TrustedProxies::default(),
             databases: Default::default(),
             complete_setup: false,
         }
@@ -125,10 +129,16 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         demo,
         demo_accounts,
         redis_url,
+        trusted_proxies,
         databases,
         ai,
         complete_setup,
     } = settings;
+    if let Some(warning) = codegen::write_warning(codegen_root.as_deref()) {
+        tracing::warn!("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+        tracing::warn!("!!! {warning}");
+        tracing::warn!("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+    }
     migration::Migrator::up(&db, None).await?;
     seed::run(&db).await?;
     if complete_setup {
@@ -211,7 +221,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
     // Changes made through another instance.
     let listener = state.clone();
     kv.listen(move |event| match event {
-        kv::Event::Invalidate => listener.cache.invalidate_local(),
+        kv::Event::Invalidate(stale) => listener.cache.invalidate_local(stale),
         kv::Event::Notify(user) => listener.hub.tell(user),
         kv::Event::Settings => {
             let state = listener.clone();
@@ -256,12 +266,38 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         .merge(api_router)
         // Unknown API paths get a JSON 404 rather than the SPA's index.html.
         .route("/api/{*rest}", any(|| async { error::AppError::not_found("api") }))
-        .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi))
+        .merge(swagger_ui(openapi))
         .nest(storage::PUBLIC_PREFIX, uploads.layer(upload_headers))
-        .with_state(state);
+        .with_state(state)
+        // JSON and files are never to be sniffed into something else (uploads set it already).
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        // Read by `ClientInfo`: logs and login limits resolve the client address the same way.
+        .layer(axum::Extension(Arc::new(trusted_proxies)));
     // The MCP endpoint and background exports call the API through the same router, checks and all.
     let _ = app_state.app.set(app.clone());
     // Last: tasks may call the app.
     queue::spawn(app_state, queue_workers);
     Ok(app)
+}
+
+/// Swagger UI and its OpenAPI document, with a policy loose enough for the Swagger bundle
+/// (the front end's stricter one is in [`web`]).
+fn swagger_ui(openapi: utoipa::openapi::OpenApi) -> Router<AppState> {
+    let ui: Router<AppState> = SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi).into();
+    ui.layer(SetResponseHeaderLayer::overriding(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(web::SWAGGER_CSP),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN")))
+    .layer(SetResponseHeaderLayer::overriding(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    ))
+    .layer(SetResponseHeaderLayer::overriding(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static(web::PERMISSIONS_POLICY),
+    ))
 }

@@ -89,6 +89,27 @@ pub struct ResetCode {
     pub attempts: u8,
 }
 
+/// What a change made stale, so only those cache entries are dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stale {
+    /// Everything (first-run setup, a bundle import, a removed plugin, …).
+    All,
+    /// The route → API index and every role's grants.
+    Perms,
+    /// Every cached user (a batch change whose users aren't known up front).
+    Users,
+    /// One user: roles, status, password, active role.
+    User(i64),
+    /// A role's grants, code or holders: the permission index and every user holding the role.
+    Role(i64),
+    /// A tenant's standing: every user of that tenant.
+    Tenant(i64),
+    /// API token lookups.
+    ApiTokens,
+    /// Revoked-token checks.
+    Revoked,
+}
+
 /// Per-instance caches of what every request reads. Entries live at most a minute; a change
 /// through the API clears them here at once and, through [`Kv`] events, on other instances too.
 pub struct Caches {
@@ -130,18 +151,51 @@ impl Caches {
         }
     }
 
-    /// Drops cached users and permissions after anything changed them, on every instance.
+    /// Drops every cached user, permission and token check, on every instance.
     pub fn invalidate(&self) {
-        self.invalidate_local();
-        self.bus.publish(Event::Invalidate);
+        self.invalidate_for(Stale::All);
     }
 
-    /// Drops this instance's cached users, permissions and token checks.
-    pub fn invalidate_local(&self) {
-        self.auth.invalidate_all();
-        self.perms.invalidate_all();
-        self.revoked.invalidate_all();
-        self.api_tokens.invalidate_all();
+    /// Drops what `stale` names here and, through [`Kv`] events, on every other instance.
+    pub fn invalidate_for(&self, stale: Stale) {
+        self.invalidate_local(stale);
+        self.bus.publish(Event::Invalidate(stale));
+    }
+
+    /// Drops what `stale` names on this instance only.
+    pub fn invalidate_local(&self, stale: Stale) {
+        match stale {
+            Stale::All => {
+                self.auth.invalidate_all();
+                self.perms.invalidate_all();
+                self.revoked.invalidate_all();
+                self.api_tokens.invalidate_all();
+            }
+            Stale::Perms => self.perms.invalidate_all(),
+            Stale::Users => self.auth.invalidate_all(),
+            Stale::User(id) => self.auth.invalidate(&id),
+            Stale::Role(id) => {
+                self.perms.invalidate_all();
+                self.drop_users_where(|e| e.all_role_ids.contains(&id));
+            }
+            Stale::Tenant(id) => self.drop_users_where(|e| e.tenant_id == id),
+            Stale::ApiTokens => self.api_tokens.invalidate_all(),
+            Stale::Revoked => self.revoked.invalidate_all(),
+        }
+    }
+
+    fn drop_users_where(&self, matches: impl Fn(&AuthEntry) -> bool) {
+        for (id, entry) in self.auth.iter() {
+            if matches(&entry) {
+                self.auth.invalidate(&*id);
+            }
+        }
+    }
+
+    /// Whether this user's entry is cached (for tests of what a change drops).
+    #[doc(hidden)]
+    pub fn has_user(&self, user_id: i64) -> bool {
+        self.auth.contains_key(&user_id)
     }
 
     /// The API token with this hash, if one exists (expired ones included: the caller checks).
@@ -186,6 +240,7 @@ impl Caches {
             && u.tenant_id == crate::tenant::PLATFORM
             && role::Entity::find()
                 .filter(role::Column::Id.is_in(role_ids.clone()))
+                .filter(role::Column::TenantId.eq(crate::tenant::PLATFORM))
                 .filter(role::Column::Code.eq(ADMIN_ROLE))
                 .one(db)
                 .await?
@@ -235,6 +290,68 @@ impl Caches {
     /// Records a revoked token here and makes other instances look it up again.
     pub fn mark_revoked(&self, jti: &str) {
         self.revoked.insert(jti.to_owned(), true);
-        self.bus.publish(Event::Invalidate);
+        self.bus.publish(Event::Invalidate(Stale::Revoked));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(tenant_id: i64, roles: &[i64]) -> AuthEntry {
+        AuthEntry {
+            username: String::new(),
+            enabled: true,
+            token_version: 0,
+            role_ids: roles.to_vec(),
+            all_role_ids: roles.to_vec(),
+            active_role_id: None,
+            is_admin: false,
+            tenant_id,
+            tenant_blocked: None,
+            tenant_until: None,
+        }
+    }
+
+    /// Users 1–3: user 1 holds role 10 in tenant 0, user 2 roles 10 and 20 in tenant 0, user 3 role
+    /// 30 in tenant 5. Also a cached permission index, token lookup and revocation check.
+    fn warm() -> Caches {
+        let c = Caches::default();
+        c.auth.insert(1, entry(0, &[10]));
+        c.auth.insert(2, entry(0, &[10, 20]));
+        c.auth.insert(3, entry(5, &[30]));
+        c.perms.insert((), Arc::default());
+        c.api_tokens.insert("t".into(), None);
+        c.revoked.insert("j".into(), false);
+        c
+    }
+
+    fn state(c: &Caches) -> ([bool; 3], bool, bool, bool) {
+        (
+            [1, 2, 3].map(|u| c.has_user(u)),
+            c.perms.contains_key(&()),
+            c.api_tokens.contains_key("t"),
+            c.revoked.contains_key("j"),
+        )
+    }
+
+    #[test]
+    fn invalidation_drops_only_what_changed() {
+        let cases = [
+            (Stale::User(2), ([true, false, true], true, true, true)),
+            (Stale::Role(20), ([true, false, true], false, true, true)),
+            (Stale::Role(10), ([false, false, true], false, true, true)),
+            (Stale::Tenant(5), ([true, true, false], true, true, true)),
+            (Stale::Perms, ([true, true, true], false, true, true)),
+            (Stale::Users, ([false, false, false], true, true, true)),
+            (Stale::ApiTokens, ([true, true, true], true, false, true)),
+            (Stale::Revoked, ([true, true, true], true, true, false)),
+            (Stale::All, ([false, false, false], false, false, false)),
+        ];
+        for (stale, expected) in cases {
+            let c = warm();
+            c.invalidate_for(stale);
+            assert_eq!(state(&c), expected, "{stale:?}");
+        }
     }
 }

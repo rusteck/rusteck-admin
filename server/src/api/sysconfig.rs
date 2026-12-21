@@ -14,7 +14,8 @@ use crate::{
     state::AppState,
 };
 
-const KEY: &str = "system.config";
+/// The parameter the settings are saved in (also carried by configuration bundles).
+pub const KEY: &str = "system.config";
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -73,6 +74,11 @@ impl SystemConfig {
     }
 }
 
+/// Checks a saved value as [`update_config`] would, for values that arrive another way (bundles).
+pub fn check(raw: &str) -> Result<(), String> {
+    serde_json::from_str::<SystemConfig>(raw).map_err(|e| e.to_string())?.validate()
+}
+
 /// Applies saved settings at startup. A bad saved value is skipped with a warning.
 pub async fn load(state: &AppState) -> Result<(), sea_orm::DbErr> {
     let Some(raw) = super::params::get(&state.db, KEY).await? else { return Ok(()) };
@@ -83,7 +89,8 @@ pub async fn load(state: &AppState) -> Result<(), sea_orm::DbErr> {
     Ok(())
 }
 
-async fn save(db: &DatabaseConnection, value: String) -> Result<(), sea_orm::DbErr> {
+/// Stores `value` as the `system.config` parameter as is: callers validate it first.
+pub async fn save(db: &DatabaseConnection, value: String) -> Result<(), sea_orm::DbErr> {
     let now = Utc::now();
     match param::Entity::find().filter(param::Column::Key.eq(KEY)).one(db).await? {
         Some(p) => {

@@ -98,7 +98,9 @@ async fn filtered(
     }
     if let Some(kw) = pq.keyword() {
         query = query.filter(
-            Condition::any().add(operation_log::Column::Username.like(&kw)).add(operation_log::Column::Path.like(&kw)),
+            Condition::any()
+                .add(operation_log::Column::Username.like(kw.clone()))
+                .add(operation_log::Column::Path.like(kw.clone())),
         );
     }
     if let Some(m) = q.method.filter(|m| !m.is_empty()) {

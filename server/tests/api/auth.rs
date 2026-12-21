@@ -59,7 +59,7 @@ async fn logout_and_password_change_end_sessions() {
     let (status, _) = call(&app, Method::GET, "/api/auth/me", Some(&second), None).await;
     assert_eq!(status, StatusCode::OK, "other sessions live on");
 
-    let change = json!({"old_password": "123456", "new_password": "654321"});
+    let change = json!({"old_password": "123456", "new_password": "87654321"});
     let (status, _) = call(&app, Method::PUT, "/api/auth/password", Some(&second), Some(change)).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, Method::GET, "/api/auth/me", Some(&second), None).await;
@@ -91,7 +91,17 @@ async fn lockout_after_max_failures() {
 }
 
 async fn app_with(security: rusteck_server::security::Security, redis_url: Option<String>) -> axum::Router {
-    let settings = rusteck_server::Settings { security, redis_url, ..test_settings() };
+    app_behind(security, redis_url, "").await
+}
+
+/// [`app_with`] behind reverse proxies at `trusted` (`TRUSTED_PROXIES`).
+async fn app_behind(
+    security: rusteck_server::security::Security,
+    redis_url: Option<String>,
+    trusted: &str,
+) -> axum::Router {
+    let trusted_proxies = rusteck_server::client::TrustedProxies::parse(trusted).unwrap();
+    let settings = rusteck_server::Settings { security, redis_url, trusted_proxies, ..test_settings() };
     rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap()
 }
 
@@ -180,7 +190,18 @@ async fn failures_are_limited_per_address() {
     let (status, _) = login_from(&app, "203.0.113.6", None, "demo", "123456").await;
     assert_eq!(status, StatusCode::OK, "other addresses are unaffected");
 
-    // Behind a reverse proxy (private peer) the hop it appended counts; prepended ones are ignored.
+    // A private peer isn't trusted by itself: its forwarded hops don't split the count.
+    let (status, _) = login_from(&app, "10.0.0.3", Some("7.7.7.7"), "q", "x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for i in 0..2 {
+        let (status, _) = login_from(&app, "10.0.0.3", Some(&format!("7.7.7.{i}")), "q", "x").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = login_from(&app, "10.0.0.3", Some("8.8.8.8"), "demo", "123456").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "counted against the peer, not the forged hops");
+
+    // Behind a trusted reverse proxy the hop it appended counts; prepended ones are ignored.
+    let app = app_behind(security(100, 3), None, "10.0.0.0/8").await;
     for i in 0..3 {
         let xff = format!("6.6.6.{i}, 198.51.100.7");
         assert_eq!(login_from(&app, "10.0.0.2", Some(&xff), &format!("p{i}"), "x").await.0, StatusCode::BAD_REQUEST);
@@ -189,6 +210,12 @@ async fn failures_are_limited_per_address() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     let (status, _) = login_from(&app, "10.0.0.2", Some("198.51.100.8"), "demo", "123456").await;
     assert_eq!(status, StatusCode::OK);
+    // The login log records the same address the limit used, never a forged hop.
+    let admin = login(&app, "admin").await;
+    let (_, logs) = call(&app, Method::GET, "/api/login-logs?page_size=100", Some(&admin), None).await;
+    let ips: Vec<&str> = logs["data"]["list"].as_array().unwrap().iter().filter_map(|l| l["ip"].as_str()).collect();
+    assert!(ips.contains(&"198.51.100.8") && ips.contains(&"198.51.100.7"), "{ips:?}");
+    assert!(!ips.iter().any(|ip| ip.starts_with("6.6.6.") || *ip == "1.1.1.1"), "{ips:?}");
 
     // Concurrent guesses from one address can't overshoot either.
     let app = app_with(security(100, 3), None).await;
@@ -414,4 +441,93 @@ async fn api_tokens_can_be_scoped_and_rate_limited() {
         assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&limited), None).await.0, StatusCode::OK);
     }
     assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&limited), None).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// Captchas are public, so each address may only fetch so many: a flood can't fill the store.
+#[tokio::test]
+async fn captchas_are_limited_per_address() {
+    use axum::{body::Body, extract::ConnectInfo, http::Request};
+    use tower::ServiceExt;
+    let app = app_with(security(0, 0), None).await;
+    let fetch = |peer: &'static str| {
+        let app = app.clone();
+        async move {
+            let req = Request::get("/api/auth/captcha")
+                .extension(ConnectInfo(std::net::SocketAddr::new(peer.parse().unwrap(), 40000)))
+                .header("x-forwarded-for", "9.9.9.9")
+                .body(Body::empty())
+                .unwrap();
+            app.oneshot(req).await.unwrap().status()
+        }
+    };
+    for _ in 0..rusteck_server::api::auth::CAPTCHAS_PER_MINUTE {
+        assert_eq!(fetch("203.0.113.70").await, StatusCode::OK);
+    }
+    assert_eq!(fetch("203.0.113.70").await, StatusCode::TOO_MANY_REQUESTS, "forged hops don't help");
+    assert_eq!(fetch("203.0.113.71").await, StatusCode::OK, "other addresses are unaffected");
+}
+
+/// The lock screen's password check is not a sign-in: the token stays, nothing reaches the login
+/// log or the username's login limits, other sessions live on under single sign-in, and wrong
+/// passwords have a limit of their own.
+#[tokio::test]
+async fn unlock_checks_the_password_without_signing_in() {
+    use rusteck_server::api::auth::UNLOCK_MAX_FAILURES;
+    let security = rusteck_server::security::Security {
+        captcha_after_failures: Some(2),
+        max_login_failures: 3,
+        single_login: true,
+        ..Default::default()
+    };
+    let app = app_with(security, None).await;
+    let admin = login(&app, "admin").await;
+    let demo = login(&app, "demo").await;
+    let logged = || async {
+        let (_, logs) = call(&app, Method::GET, "/api/login-logs", Some(&admin), None).await;
+        logs["data"]["total"].as_u64().unwrap()
+    };
+    let before = logged().await;
+    let unlock = |token: Option<&'static str>, password: &'static str| {
+        let app = app.clone();
+        async move { call(&app, Method::POST, "/api/auth/unlock", token, Some(json!({"password": password}))).await }
+    };
+    let demo: &'static str = Box::leak(demo.into_boxed_str());
+
+    assert_eq!(unlock(None, "123456").await.0, StatusCode::UNAUTHORIZED);
+    for _ in 0..3 {
+        let (status, body) = unlock(Some(demo), "wrong").await;
+        assert_eq!((status, body["msg"].as_str()), (StatusCode::BAD_REQUEST, Some("wrong password")));
+    }
+    let (status, body) = unlock(Some(demo), "123456").await;
+    assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+    assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(demo), None).await.0, StatusCode::OK, "same token");
+    assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&admin), None).await.0, StatusCode::OK);
+    assert_eq!(logged().await, before, "no login log entries");
+
+    // The success cleared the count; past the limit even the right password is refused.
+    for _ in 0..UNLOCK_MAX_FAILURES {
+        assert_eq!(unlock(Some(demo), "wrong").await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(unlock(Some(demo), "123456").await.0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(logged().await, before);
+
+    // Thirteen wrong unlocks, yet signing in needs no captcha and isn't locked out.
+    let (status, body) =
+        call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": "demo", "password": "123456"})))
+            .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// An API token has no screen to unlock.
+#[tokio::test]
+async fn api_tokens_cannot_unlock() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let body = json!({"name": "ci", "user_id": 1, "expires_days": 1});
+    let (status, made) = call(&app, Method::POST, "/api/api-tokens", Some(&admin), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let token = made["data"]["token"].as_str().unwrap();
+    let (status, _) =
+        call(&app, Method::POST, "/api/auth/unlock", Some(token), Some(json!({"password": "123456"}))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }

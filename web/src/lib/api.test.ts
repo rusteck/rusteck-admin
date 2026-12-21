@@ -24,6 +24,11 @@ describe('api', () => {
     expect([err.status, err.message]).toEqual([400, 'name is required'])
   })
 
+  it('takes 204 No Content as success', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    await expect(api.post('/auth/unlock', { password: 'x' })).resolves.toBeUndefined()
+  })
+
   it('signs out on 401', async () => {
     useAuth.getState().setToken('old')
     vi.stubGlobal('fetch', answer(401, { code: 401, msg: 'unauthorized' }))

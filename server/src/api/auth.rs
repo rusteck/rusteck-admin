@@ -12,6 +12,7 @@ use crate::{
     entity::{jwt_blacklist, login_log, menu, role, role_menu, user},
     error::{ApiResult, AppError, ok, ok_empty},
     middleware::CurrentUser,
+    security::Stale,
     state::AppState,
 };
 
@@ -24,6 +25,7 @@ pub fn session_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(me))
         .routes(routes!(switch_role))
         .routes(routes!(logout))
+        .routes(routes!(unlock))
         .routes(routes!(my_menus))
         .routes(routes!(change_password))
         .routes(routes!(update_profile))
@@ -164,7 +166,7 @@ async fn check_login(
         let mut am = user.clone().into_active_model();
         am.token_version = Set(version);
         am.update(&state.db).await?;
-        state.cache.invalidate();
+        state.cache.invalidate_for(Stale::User(user.id));
     }
     let issued = state.jwt.issue(user.id, &user.username, version)?;
     Ok(LoginResp { token: issued.token, expires_at: issued.expires_at })
@@ -177,9 +179,18 @@ pub struct Captcha {
     pub image: String,
 }
 
-/// New captcha image (valid 5 minutes, single use)
+/// Captchas one client address may fetch per minute: a person needs a few, a script filling the
+/// store needs millions.
+pub const CAPTCHAS_PER_MINUTE: u64 = 30;
+
+/// New captcha image (valid 5 minutes, single use); 429 past [`CAPTCHAS_PER_MINUTE`] per address
 #[utoipa::path(get, path = "/auth/captcha", tag = "auth", responses((status = 200, body = Captcha)))]
-async fn captcha(State(state): State<AppState>) -> ApiResult<Captcha> {
+async fn captcha(State(state): State<AppState>, client: ClientInfo) -> ApiResult<Captcha> {
+    if let Some(ip) = client.limit_key()
+        && state.kv.incr(&format!("captcha-rate:{ip}"), std::time::Duration::from_secs(60)).await? > CAPTCHAS_PER_MINUTE
+    {
+        return Err(AppError::TooManyRequests("too many captchas requested; try again in a minute".into()));
+    }
     use captcha::{
         Captcha as Image,
         filters::{Noise, Wave},
@@ -237,11 +248,11 @@ async fn logout(State(state): State<AppState>, current: CurrentUser) -> ApiResul
 
 /// Ends every session of `user_id` (after a password change or reset).
 pub async fn end_sessions(state: &AppState, user: user::Model) -> Result<(), AppError> {
-    let version = user.token_version + 1;
+    let (id, version) = (user.id, user.token_version + 1);
     let mut am = user.into_active_model();
     am.token_version = Set(version);
     am.update(&state.db).await?;
-    state.cache.invalidate();
+    state.cache.invalidate_for(Stale::User(id));
     Ok(())
 }
 
@@ -360,6 +371,46 @@ async fn my_menus(State(state): State<AppState>, current: CurrentUser) -> ApiRes
 }
 
 #[derive(Deserialize, ToSchema)]
+pub struct UnlockReq {
+    pub password: String,
+}
+
+/// Wrong passwords one user may enter on the lock screen within the lockout window before
+/// [`unlock`] refuses even the right one (429); the web app signs out well before that.
+pub const UNLOCK_MAX_FAILURES: u64 = 10;
+
+/// Unlock the screen: checks the signed-in user's password and keeps the current token.
+///
+/// Not a sign-in: no login log entry, the username's login failures and captcha are left alone,
+/// and with single sign-in other sessions live on. Wrong passwords answer 400 and are limited per
+/// user ([`UNLOCK_MAX_FAILURES`] within the lockout window, then 429).
+#[utoipa::path(post, path = "/auth/unlock", tag = "auth", security(("bearer" = [])), request_body = UnlockReq,
+    responses((status = 204, description = "password correct")))]
+async fn unlock(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(req): Json<UnlockReq>,
+) -> Result<axum::http::StatusCode, AppError> {
+    // The lock screen belongs to a browser session; an API token has no screen to unlock.
+    if current.via_api_token() {
+        return Err(AppError::Forbidden("API tokens cannot unlock a session".into()));
+    }
+    // Counted before the check, like login failures, so concurrent guesses can't share one count.
+    let key = format!("unlock-fails:{}", current.id);
+    let failures = state.kv.incr(&key, state.security().lockout).await?.saturating_sub(1);
+    if failures >= UNLOCK_MAX_FAILURES {
+        state.kv.decr(&key).await?;
+        return Err(AppError::TooManyRequests("too many wrong passwords; sign in again".into()));
+    }
+    let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
+    if !verify_password(&req.password, &u.password).await {
+        return Err(AppError::bad_request("wrong password"));
+    }
+    state.kv.delete(&key).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, ToSchema)]
 pub struct ChangePasswordReq {
     pub old_password: String,
     pub new_password: String,
@@ -377,9 +428,7 @@ async fn change_password(
     if current.via_api_token() {
         return Err(AppError::Forbidden("API tokens cannot change the password".into()));
     }
-    if req.new_password.len() < 6 {
-        return Err(AppError::bad_request("password must be at least 6 characters"));
-    }
+    crate::auth::validate_password(&req.new_password).map_err(AppError::bad_request)?;
     let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
     if !verify_password(&req.old_password, &u.password).await {
         return Err(AppError::bad_request("old password is incorrect"));
@@ -442,6 +491,6 @@ async fn switch_role(
     let mut am = u.into_active_model();
     am.active_role_id = Set(req.role_id);
     am.update(&state.db).await?;
-    state.cache.invalidate();
+    state.cache.invalidate_for(Stale::User(current.id));
     ok_empty()
 }

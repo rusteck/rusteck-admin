@@ -61,12 +61,30 @@ async fn list_params(State(state): State<AppState>, Query(q): Query<PageQuery>) 
     let (page, page_size) = q.bounds();
     let mut query = param::Entity::find().order_by_asc(param::Column::Key);
     if let Some(kw) = q.keyword() {
-        query = query.filter(Condition::any().add(param::Column::Key.like(&kw)).add(param::Column::Name.like(&kw)));
+        query = query.filter(
+            Condition::any().add(param::Column::Key.like(kw.clone())).add(param::Column::Name.like(kw.clone())),
+        );
     }
     let paginator = query.paginate(&state.db, page_size);
     let total = paginator.num_items().await?;
     let list = paginator.fetch_page(page - 1).await?.into_iter().map(ParamVo::from).collect();
     ok(PageData { list, total, page, page_size })
+}
+
+/// Parameters the server owns, written only through their own checked paths: System Settings
+/// (`PUT /system/config`, validated and applied at once; also bundle import) and the first-run
+/// wizard. The parameter list shows them but can't create, edit, rename or delete them: an unchecked
+/// `system.config` would apply only at the next start, and `system.initialized = false` would
+/// reopen the setup wizard with the default passwords.
+pub const RESERVED: &[&str] = &[super::sysconfig::KEY, super::setup::INITIALIZED];
+
+fn reserved(key: &str) -> Result<(), AppError> {
+    if RESERVED.contains(&key) {
+        return Err(AppError::bad_request(format!(
+            "parameter {key} is managed by the server (System Settings or setup), not the parameter list"
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -84,6 +102,7 @@ impl ParamReq {
         if key.is_empty() || self.name.trim().is_empty() {
             return Err(AppError::bad_request("key and name are required"));
         }
+        reserved(&key)?;
         let clash = param::Entity::find()
             .filter(param::Column::Key.eq(&key))
             .filter(param::Column::Id.ne(self_id.unwrap_or(0)))
@@ -120,6 +139,7 @@ async fn create_param(State(state): State<AppState>, Json(req): Json<ParamReq>) 
 #[utoipa::path(put, path = "/params/{id}", tag = "params", request_body = ParamReq, security(("bearer" = [])))]
 async fn update_param(State(state): State<AppState>, Path(id): Path<i64>, Json(req): Json<ParamReq>) -> ApiResult<()> {
     let p = param::Entity::find_by_id(id).one(&state.db).await?.ok_or_else(|| AppError::not_found("parameter"))?;
+    reserved(&p.key)?;
     let key = req.validate(&state, Some(id)).await?;
     let mut am = p.into_active_model();
     am.key = Set(key);
@@ -136,6 +156,10 @@ async fn update_param(State(state): State<AppState>, Path(id): Path<i64>, Json(r
 #[utoipa::path(delete, path = "/params", tag = "params", request_body = IdsBody, security(("bearer" = [])),
     responses((status = 200, body = u64)))]
 async fn delete_params(State(state): State<AppState>, Json(body): Json<IdsBody>) -> ApiResult<u64> {
+    let doomed = param::Entity::find().filter(param::Column::Id.is_in(body.ids.clone())).all(&state.db).await?;
+    for p in &doomed {
+        reserved(&p.key)?;
+    }
     let res = param::Entity::delete_many().filter(param::Column::Id.is_in(body.ids)).exec(&state.db).await?;
     ok(res.rows_affected)
 }

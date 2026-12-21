@@ -6,6 +6,65 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-21
+
+### Upgrade notes / breaking
+
+- **Behind a reverse proxy, set `TRUSTED_PROXIES`.** It is empty by default, and a private socket peer is no longer taken for a proxy by itself: without it `X-Forwarded-For` is ignored and every visitor shares the proxy's address in logs and for the per-address login, captcha and password-reset limits. List only your proxies (CIDR blocks or addresses, comma-separated)
+- **Public demos (`DEMO_MODE`) need `DEMO_USER_PASSWORD`** in `deploy/demo/.env`: setup that keeps the `demo` account now requires a new password for it (`demo_password`), so `demo` / `123456` no longer survives. `deploy/demo/reset.sh` refuses to run without it
+- **Role and position codes are unique per tenant.** Migrations `m20261225_000001_role_code_per_tenant` and `m20261226_000001_position_code_per_tenant` run automatically at startup on Postgres, MySQL and SQLite and keep every row and id; nothing to do. Going back to 0.1.x afterwards fails once two tenants share a code
+- **`STATIC_DIR` is no longer needed**: the release binary and the Docker image carry the web build. Remove it unless you mean to serve another build from disk instead of the embedded one
+- New passwords need at least 8 characters (existing passwords keep working until changed)
+- `/api/params` refuses `system.config` and `system.initialized` (400): change settings with `PUT /api/system/config` or a bundle import
+- With Redis, use `maxmemory-policy volatile-ttl` or `noeviction` (not `allkeys-*`)
+
+### Added
+
+- CI: an Audit workflow (pushes, pull requests and weekly) runs `cargo deny check` against `server/deny.toml`, which covers RustSec advisories, a permissive-only license allow-list, crates.io-only sources and duplicate versions as warnings. It also runs `pnpm audit --prod --audit-level high`, which fails on high or critical advisories in shipped front-end dependencies; the full audit, dev tooling included, is printed without failing
+- Integration tests for chunked uploads (pieces out of order, repeated or missing, size limits, other users' uploads, path traversal in ids and names), configuration bundles, System Settings (every bound and what each setting does), positions (including tenants), "Forgot password?" (unknown addresses get the same answer, per-address rate limit) and role switching
+- `server/.env.example` lists the AI variables (`ANTHROPIC_*`, `OPENAI_*`, `AI_MODEL`, `AI_PROVIDER`), `DATABASE_URL_<ALIAS>`, `DATABASE_FILE` and `DEMO_ACCOUNTS`
+- The release binary now contains the front end: `web/dist` is compiled in (rust-embed), so the one file serves API, pages and Swagger as the README says. `STATIC_DIR` still serves a build from disk instead; debug builds read `web/dist` at run time, and without one the server still compiles (API only, with a cargo warning). The Docker image no longer copies `web/dist` separately or sets `STATIC_DIR`, and a `STATIC_DIR` without an `index.html` (such as the old image's `/app/web`) falls back to the embedded build with a warning
+- Pages: hashed `assets/` are cached for a year, `index.html` is `no-cache` with an `ETag`, missing files under `assets/` (or with an extension) are 404 instead of `index.html`, text types say `charset=utf-8`, and `pnpm build` writes `.br` / `.gz` copies of the assets that the server sends to browsers that accept them
+- Security headers on pages: a Content-Security-Policy (scripts from the site only, the inline theme script by hash, no `unsafe-eval`; inline styles, `data:` / `https:` images and `http(s)` frames for embedded menus allowed), `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy`. Swagger UI has its own looser policy; API responses get `nosniff`. The token stays in `localStorage`; the CSP is the XSS backstop
+- Web: screen lock from the header lock button, the user menu, the command palette or Alt+L (⌥L on a Mac). The app stays mounted under a blurred overlay showing the user's avatar, name and the time, so open pages keep their state; it stays locked across reloads and in the site's other browser tabs. The password is checked by the new `POST /api/auth/unlock` (signed in; answers 204), which is not a sign-in: the session keeps its token, nothing is written to the login log, the username's login failures and captcha are left alone, and under single sign-in other sessions stay signed in. Wrong passwords answer 400 and have their own limit (10 per user within the lockout window, then 429). Five wrong passwords, the server's limit or a disabled account sign out. Optional idle lock after 5–60 minutes without input in any of the site's browser tabs (Interface settings → General; off by default)
+- Web: the ⌘K / Ctrl K palette lists recently visited pages before you type and offers actions: light/dark, language, layout mode, refresh this page, maximize content, interface settings, keyboard shortcuts, lock and sign out, each with its shortcut in this platform's keys. `?` opens a list of every shortcut (new: Alt+R refresh this page, Alt+M maximize or restore, Alt+T light/dark)
+- Web: switching light/dark grows the new theme as a circle from the click (View Transitions API); browsers without it, and users who prefer reduced motion, switch at once
+- Web: Interface settings add a tab limit (opening one more closes the oldest unpinned tab), keeping tabs in localStorage so new browser tabs and windows open with them (tabs and recent pages saved in a browser are emptied when another user signs in there), and a fixed 1200 px content width
+- Web: "Import" in Interface settings applies pasted settings JSON (unknown or invalid entries are ignored); users who may edit parameters can "Save as site defaults", stored as the public parameter `ui.defaults`, which browsers that have not changed their own settings follow and Reset returns to
+- Web: a notice with a Reload button when a new build has been deployed (the served `index.html` loads another entry script), checked every 5 minutes and when the browser tab comes back into view
+
+### Changed
+
+- Server: role codes are unique per tenant instead of across the whole installation, so two tenants can each have a `finance` role; a clash names only the caller's own tenant. Migration `m20261225_000001_role_code_per_tenant` replaces the unique on `sys_roles.code` with one on `(tenant_id, code)` on Postgres, MySQL and SQLite (where the table is rebuilt), keeping every role and id. Only the platform's own `admin` role bypasses permission checks, now checked by tenant as well as code
+- Server: position codes are unique per tenant instead of across the whole installation. Migration `m20261226_000001_position_code_per_tenant` replaces the unique on `sys_positions.code` with one on `(tenant_id, code)` on Postgres, MySQL and SQLite (where the table is rebuilt), keeping every position and id
+- Server: the auth and permission caches are dropped only by writes that change them, and only for what changed: a user's entry (`/users/{id}`, password changes, role switches), the holders of a role plus the permission index (`/roles/{id}…`), the permission index (`/apis`), a tenant's users (`/tenants/{id}`) or API tokens. Marking notifications read, uploading an avatar, editing menus or departments and other unrelated writes no longer empty every cache or broadcast an invalidation to other instances. Cache events over Redis now name what to drop; during a rolling upgrade an older instance ignores the new targeted events and catches up within the caches' one-minute lifetime
+- utoipa 5 → 6, utoipa-axum 0.2 → 0.3 and utoipa-swagger-ui 9 → 10. The OpenAPI document keeps the same paths and schemas; empty response descriptions are no longer emitted
+- Web: phones no longer show the page tab bar (the menu drawer and breadcrumb navigate there)
+- Web: the main bundle went from 997 kB (322 kB gzip) to 257 kB (78 kB gzip), with no chunk over 500 kB: React, React Router, Base UI and TanStack Query load as separate chunks that stay cached across deployments of app changes, and the sign-in, setup, forgot-password, form and notification screens, the command palette, the lock screen and the shortcut list load when first needed
+- Web: picking a theme preset no longer resets the watermark, color filters, tab limit and storage, or the idle lock
+
+### Fixed
+
+- Web: the ⌘K palette ranked its groups in a fixed order (cmdk sorts items within a group, not the groups), so the first match, which Enter runs, was always an action: typing "Users" in English and pressing Enter opened Keyboard shortcuts. While searching, groups now go in order of their best match
+- Server: keyword searches (users, APIs, logs, dictionaries, files, forms, tenants, jobs, …) treated `%` and `_` as wildcards, so searching `%` listed everything and `a_b` matched `axb`. They now match literally, with `ESCAPE '!'` on all three databases; plugin removal's `/api/plugins/{name}/` route match is escaped the same way, and generated plugins search the same way
+- Server: a request that hit a database unique constraint (two requests racing past the same existence check) answered 500; it is now a 409 on Postgres (23505), MySQL (1062 and kin) and SQLite (2067/1555), without the database's message, which can name another tenant's values
+- Building the server pulled in zip 3.0.0 (through utoipa-swagger-ui 9), which has six RustSec advisories; it now uses zip 9. The unmaintained `paste` crate is gone too
+- Importing a configuration bundle that carries System Settings (`system.config`) saved them without applying them until the next restart and without telling other instances. It also accepted values the settings page refuses. Import now validates them and applies them at once
+- Creating or renaming a position with a code another tenant already uses answered 500. Position codes are now unique per tenant, like role codes: another tenant's codes are free, and a clash within the tenant answers 409
+- README, CONTRIBUTING and the docs: the CI check commands left out `pnpm check:dist`, the permission pipeline left out the demo guard, the configuration table had no `ANTHROPIC_BASE_URL`, the benchmark example used `size=` instead of `page_size=`, and the directory guides left out `render.yaml`
+- Web: a request still in flight with a token that had since been replaced signed the new session out when it came back 401
+
+### Security
+
+- "Forgot password?": `POST /api/auth/forgot` is also limited per client address (10 requests per 15 minutes, then 429), on top of one mail a minute per email address, so one client can no longer mail every account in turn. The client address is resolved through `TRUSTED_PROXIES`, as for login limits
+- Parameters: `system.config` (System Settings) and `system.initialized` (the setup flag) can no longer be created, edited, renamed or deleted through `/api/params` (400). The list wrote them unchecked: settings outside their bounds applied at the next start, and `system.initialized = false` reopened the first-run wizard. They change only through System Settings, bundle import and setup, which validate and apply them
+- Tenants: a platform user who may create tenants but isn't an admin can no longer hand the new tenant's admin role more than they hold. A template role with menus or APIs beyond the caller is refused (403), and the default package is cut down to the caller's own grants; platform admins are unaffected
+- Captchas can no longer push security state out of memory: `GET /api/auth/captcha` is limited to 30 per minute per client address (429 past that), and in memory captchas live in a store of their own, so a flood only evicts other captchas, never login failure counts, lockouts or reset codes. With Redis, use `maxmemory-policy volatile-ttl` (the demo Compose file now does) or `noeviction`
+- Client addresses: new `TRUSTED_PROXIES` (CIDR blocks or addresses, comma-separated; empty by default). `X-Forwarded-For` is believed only when the socket peer is listed, taking the rightmost hop that isn't; logs and login limits now use the same address. **Behind a reverse proxy, set it**: a private peer is no longer taken for a proxy by itself, so without it every visitor shares the proxy's address and its login limits. The demo Compose file sets it
+- One password rule everywhere a password is set (setup, reset by code, changing your own, creating, resetting and importing users, a new tenant's admin): at least 8 characters, counted as characters rather than bytes (it was 6 bytes in most places)
+- Setup: keeping the `demo` account now requires a new password for it (`demo_password`; a field in the wizard), so `demo` / `123456` no longer survives setup. The demo deployment reads it from the new `DEMO_USER_PASSWORD` in `deploy/demo/.env` (required)
+- `CODEGEN_ROOT` set outside development (a release build, or no `RUSTECK_DEV=1`) logs a loud warning at startup and shows on the server monitor (`warnings` in `GET /api/system/server`)
+
 ## [0.1.4] — 2026-12-21
 
 ### Added
@@ -101,7 +160,8 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
-[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rusteck/rusteck-admin/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/rusteck/rusteck-admin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...v0.1.2

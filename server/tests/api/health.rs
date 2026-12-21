@@ -85,3 +85,20 @@ async fn create_user_validation_returns_fields() {
     assert!(names.contains(&"username"));
     assert!(names.contains(&"password"));
 }
+
+/// Swagger UI ships inside the binary (its assets are unpacked at build time) next to the spec.
+#[tokio::test]
+async fn swagger_ui_and_spec_are_served() {
+    let app = app().await;
+    let (status, spec) = call(&app, Method::GET, "/api-docs/openapi.json", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(spec["openapi"].as_str().is_some_and(|v| v.starts_with('3')), "{}", spec["openapi"]);
+    assert!(spec["paths"]["/api/auth/login"].is_object());
+    let get = |uri: &str| Request::get(uri).body(Body::empty()).unwrap();
+    let res = app.clone().oneshot(get("/swagger-ui/")).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&html).contains("swagger"), "Swagger UI index page");
+    let res = app.clone().oneshot(get("/swagger-ui/swagger-ui-bundle.js")).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+}

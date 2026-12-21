@@ -4,7 +4,7 @@
 JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **一个二进制** 同时提供 API + 前端 + Swagger。
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.2.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **�
 
 <p align="center">
   <a href="README.md">English</a> | 简体中文
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4">v0.1.4</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.2.0">v0.2.0</a>
   · <a href="docs/getting-started.zh-CN.md">使用步骤</a>
 </p>
 
@@ -47,7 +47,7 @@ Rust 生态里长期缺少一套「权限、菜单、代码生成、插件、租
 |---|---|
 | 地址 | `https://<演示站域名>` |
 | 超级管理员 | `admin` / `<演示密码>` |
-| 普通用户 | `demo` / `123456` |
+| 普通用户 | `demo` / `<demo 用户密码>` |
 
 数据每天北京时间 04:00 清空重置，请勿填写真实信息；演示站关闭了上传、系统设置和修改上述账号等操作。
 
@@ -153,15 +153,19 @@ cd web && pnpm install && pnpm dev
 | 账号 | 密码 | 说明 |
 |------|------|------|
 | `admin`（或向导里改的名字） | 向导里设置的密码 | 全部权限 |
-| `demo` | `123456` | 仅仪表盘与个人中心；仅当向导里勾选「保留演示账号」时存在 |
+| `demo` | 向导里设置的密码 | 仅仪表盘与个人中心；仅当向导里勾选「保留演示账号」时存在，此时须为它设新密码（种子密码 `123456` 是公开的） |
 
 ### 3.3 生产部署
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # 先构建前端：release 构建会把 web/dist 编进二进制
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+二进制就是整个应用：`web/dist` 已编译进去，部署只需拷贝 `target/release/rusteck-server`，无需设置 `STATIC_DIR`，旁边也不用带 `web/dist`（0.2.0 之前需要）。带 hash 的 `assets/` 缓存一年（浏览器支持时直接发送 `pnpm build` 预先生成的 `.br` / `.gz`），`index.html` 为 `no-cache`，其余页面路径都返回 `index.html` 交给前端路由。没有 `web/dist` 也能编译，只是只提供 API（cargo 会给出警告）；debug 构建不内嵌，运行时从磁盘读取 `web/dist`。设置 `STATIC_DIR` 可在不重新编译的情况下改用磁盘上的另一份前端。
+
+页面响应带有 Content-Security-Policy（脚本只允许本站，`index.html` 的内联主题脚本按 hash 放行，不允许 `eval`）、`X-Frame-Options: SAMEORIGIN` / `frame-ancestors 'self'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`，以及关闭摄像头、麦克风、定位等能力的 `Permissions-Policy`。登录令牌保存在 `localStorage`，CSP 是 XSS 的兜底：注入的 `<script>` 或 `onerror=` 无法执行，也就读不到令牌。`/swagger-ui` 使用单独放宽的策略（允许内联样式与 `data:` 图片）。具体策略与理由见 `server/src/web.rs`。
 
 ### 3.4 常用配置
 
@@ -175,8 +179,10 @@ STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-
 | `DEMO_MODE` | 公开演示站：登录页展示 `DEMO_ACCOUNTS`，并拦截上传、系统设置、API token、邮件 / AI、修改公开账号等写操作；见 [demo-site.zh-CN.md](docs/demo-site.zh-CN.md) |
 | `DEMO_ACCOUNTS` | `用户名:密码,…`，演示站登录页公开的账号 |
 | `QUEUE_WORKERS` | 本进程后台任务并发；`0` 表示本机不跑队列 |
-| `CODEGEN_ROOT` | 代码生成写入仓库根；**仅开发环境** |
+| `CODEGEN_ROOT` | 代码生成写入仓库根；**仅开发环境**：非 debug 构建或未设 `RUSTECK_DEV=1` 时启动日志醒目告警，服务器监控页也会显示 |
+| `TRUSTED_PROXIES` | 可信反向代理（CIDR / 地址，逗号分隔），只有直接对端在列表内才采信 `X-Forwarded-For`（取最右侧非可信一跳）；默认空 = 不信任。**在反代后面必须设置**，否则所有访客都显示为代理地址（日志、登录与验证码限流都按它算） |
 | `SETUP_TOKEN` | 初始化向导令牌；不设则启动时随机打印 |
+| `STATIC_DIR` | 一般不用设：release 二进制自带前端。只有想改用磁盘上的另一份前端构建（而不是编译进二进制的那份）时才设置 |
 
 更完整列表见 [英文 README · Configuration](README.md#configuration)。
 
@@ -217,7 +223,7 @@ rusteck-admin/
 ### 权限请求链路
 
 ```text
-请求 → require_auth → 操作日志(写) → require_permission → handler
+请求 → require_auth → 演示站拦截(仅 DEMO_MODE) → 操作日志(写) → require_permission → handler
 ```
 
 路由分三层：**公开** → **会话**（登录即可）→ **受保护**（需授予 API）。
@@ -261,7 +267,9 @@ rusteck-admin/
 ```bash
 # 提交前检查（与 CI 一致）
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# 依赖审计（Audit 工作流）：需先安装 cargo-deny
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 延迟冒烟：`./scripts/bench.sh`（需鉴权的接口如 `/api/metrics` 要设置 `BENCH_TOKEN` 才会压测；说明见 [docs/benchmark.md](docs/benchmark.md)）。

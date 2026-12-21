@@ -24,3 +24,15 @@ export function useEscapeRestores() {
     return () => window.removeEventListener('keydown', onKey)
   }, [maximized, setMaximized])
 }
+
+/** The keyboard shortcuts dialog (`?`). */
+export const useShortcutHelp = create<{ open: boolean; setOpen: (open: boolean) => void }>()((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+}))
+
+/** The interface settings sheet, so the command palette can open it too. */
+export const useSettingsSheet = create<{ open: boolean; setOpen: (open: boolean) => void }>()((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+}))

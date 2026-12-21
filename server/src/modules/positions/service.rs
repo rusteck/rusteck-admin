@@ -40,10 +40,12 @@ pub async fn list(state: &AppState, current: &CurrentUser) -> Result<Vec<Positio
         .collect())
 }
 
+/// Codes are unique per tenant, like role codes (the database enforces it too, for racing
+/// requests): another tenant's positions are neither a clash nor something to reveal.
 async fn validate_code(state: &AppState, tenant_id: i64, code: &str, self_id: Option<i64>) -> Result<(), AppError> {
     let clash = position::Entity::find()
-        .filter(position::Column::Code.eq(code))
         .filter(position::Column::TenantId.eq(tenant_id))
+        .filter(position::Column::Code.eq(code))
         .filter(position::Column::Id.ne(self_id.unwrap_or(0)))
         .count(&state.db)
         .await?;

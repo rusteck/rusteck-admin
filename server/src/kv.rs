@@ -3,6 +3,12 @@
 //! In memory by default, which is right for a single instance. With `REDIS_URL` set, the values
 //! live in Redis and events (caches to drop, settings to reload) reach every instance, so several
 //! instances can run behind one load balancer.
+//!
+//! Anyone can make captchas (`GET /api/auth/captcha` is public), so in memory they get a store of
+//! their own ([`is_bulk`]): however many are made, they can only push out other captchas, never the
+//! login failures, lockouts and reset codes that hold attackers back. Making captchas is also
+//! limited per address (see `api::auth`). Redis has one key space, so there the per-address limit
+//! and a `maxmemory-policy` of `noeviction` or `volatile-ttl` (captchas expire first) protect it.
 
 use std::{
     sync::Arc,
@@ -14,6 +20,8 @@ use moka::sync::Cache;
 use redis::AsyncCommands;
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::security::Stale;
+
 const PREFIX: &str = "rusteck:";
 const CHANNEL: &str = "rusteck:events";
 /// Values never live longer than this, whatever TTL is asked for (bounds the memory store).
@@ -22,8 +30,8 @@ const MAX_TTL: Duration = Duration::from_secs(24 * 3600);
 /// Something other instances must react to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Users, roles or permissions changed: drop cached ones.
-    Invalidate,
+    /// Users, roles or permissions changed: drop the cached ones named.
+    Invalidate(Stale),
     /// System settings changed: read them again.
     Settings,
     /// This user's notifications changed (`None`: possibly anyone's).
@@ -33,7 +41,16 @@ pub enum Event {
 impl Event {
     fn name(self) -> String {
         match self {
-            Self::Invalidate => "invalidate".into(),
+            Self::Invalidate(stale) => match stale {
+                Stale::All => "invalidate".into(),
+                Stale::Perms => "invalidate:perms".into(),
+                Stale::Users => "invalidate:users".into(),
+                Stale::User(id) => format!("invalidate:user:{id}"),
+                Stale::Role(id) => format!("invalidate:role:{id}"),
+                Stale::Tenant(id) => format!("invalidate:tenant:{id}"),
+                Stale::ApiTokens => "invalidate:tokens".into(),
+                Stale::Revoked => "invalidate:revoked".into(),
+            },
             Self::Settings => "settings".into(),
             Self::Notify(None) => "notify".into(),
             Self::Notify(Some(user)) => format!("notify:{user}"),
@@ -42,17 +59,54 @@ impl Event {
 
     fn parse(s: &str) -> Option<Self> {
         match s {
-            "invalidate" => Some(Self::Invalidate),
+            "invalidate" => Some(Self::Invalidate(Stale::All)),
+            "invalidate:perms" => Some(Self::Invalidate(Stale::Perms)),
+            "invalidate:users" => Some(Self::Invalidate(Stale::Users)),
+            "invalidate:tokens" => Some(Self::Invalidate(Stale::ApiTokens)),
+            "invalidate:revoked" => Some(Self::Invalidate(Stale::Revoked)),
             "settings" => Some(Self::Settings),
             "notify" => Some(Self::Notify(None)),
-            _ => s.strip_prefix("notify:")?.parse().ok().map(|user| Self::Notify(Some(user))),
+            _ => {
+                if let Some(rest) = s.strip_prefix("invalidate:") {
+                    let (kind, id) = rest.split_once(':')?;
+                    let id = id.parse().ok()?;
+                    return match kind {
+                        "user" => Some(Self::Invalidate(Stale::User(id))),
+                        "role" => Some(Self::Invalidate(Stale::Role(id))),
+                        "tenant" => Some(Self::Invalidate(Stale::Tenant(id))),
+                        _ => None,
+                    };
+                }
+                s.strip_prefix("notify:")?.parse().ok().map(|user| Self::Notify(Some(user)))
+            }
         }
     }
 }
 
+/// Keys anyone can create without signing in, kept apart from the security state in memory.
+const BULK_PREFIXES: &[&str] = &["captcha:"];
+/// Entries the security store holds: login failures (per username and per address), lockouts,
+/// reset codes, rate limits. Only reached by attempts that are themselves limited per address.
+const SECURE_CAPACITY: u64 = 200_000;
+/// Captchas in memory at once; past this the least useful ones go (only captchas).
+const BULK_CAPACITY: u64 = 100_000;
+
+/// Whether `key` lives in the evictable store for public, high-volume keys (captchas).
+pub fn is_bulk(key: &str) -> bool {
+    BULK_PREFIXES.iter().any(|p| key.starts_with(p))
+}
+
+type Store = Cache<String, (String, Instant)>;
+
 enum Backend {
-    Memory(Cache<String, (String, Instant)>),
+    Memory { secure: Store, bulk: Store },
     Redis { client: redis::Client, conn: redis::aio::ConnectionManager },
+}
+
+/// The store one key lives in.
+enum View<'a> {
+    Memory(&'a Store),
+    Redis(&'a redis::aio::ConnectionManager),
 }
 
 pub struct Kv {
@@ -77,8 +131,19 @@ pub type KvResult<T> = Result<T, anyhow::Error>;
 
 impl Kv {
     pub fn memory() -> Self {
-        let cache = Cache::builder().max_capacity(200_000).time_to_live(MAX_TTL).build();
-        Self { backend: Backend::Memory(cache), instance: uuid::Uuid::new_v4().simple().to_string() }
+        Self::memory_sized(SECURE_CAPACITY, BULK_CAPACITY)
+    }
+
+    fn memory_sized(secure: u64, bulk: u64) -> Self {
+        let secure = Cache::builder().max_capacity(secure).time_to_live(MAX_TTL).build();
+        // Least recently used goes: a flood can't keep a fresh captcha out (the default TinyLFU
+        // would turn new keys away once the store is full of equally rare ones).
+        let bulk = Cache::builder()
+            .max_capacity(bulk)
+            .time_to_live(MAX_TTL)
+            .eviction_policy(moka::policy::EvictionPolicy::lru())
+            .build();
+        Self { backend: Backend::Memory { secure, bulk }, instance: uuid::Uuid::new_v4().simple().to_string() }
     }
 
     /// Connects to Redis, e.g. `redis://:password@host:6379/0`.
@@ -88,15 +153,24 @@ impl Kv {
         Ok(Self { backend: Backend::Redis { client, conn }, instance: uuid::Uuid::new_v4().simple().to_string() })
     }
 
+    /// Where `key` lives.
+    fn view(&self, key: &str) -> View<'_> {
+        match &self.backend {
+            Backend::Memory { bulk, .. } if is_bulk(key) => View::Memory(bulk),
+            Backend::Memory { secure, .. } => View::Memory(secure),
+            Backend::Redis { conn, .. } => View::Redis(conn),
+        }
+    }
+
     /// Whether other instances see these values (Redis).
     pub fn is_shared(&self) -> bool {
         matches!(self.backend, Backend::Redis { .. })
     }
 
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> KvResult<Option<T>> {
-        let raw = match &self.backend {
-            Backend::Memory(c) => c.get(key).filter(|(_, until)| *until > Instant::now()).map(|(v, _)| v),
-            Backend::Redis { conn, .. } => conn.clone().get::<_, Option<String>>(format!("{PREFIX}{key}")).await?,
+        let raw = match self.view(key) {
+            View::Memory(c) => c.get(key).filter(|(_, until)| *until > Instant::now()).map(|(v, _)| v),
+            View::Redis(conn) => conn.clone().get::<_, Option<String>>(format!("{PREFIX}{key}")).await?,
         };
         Ok(raw.and_then(|v| serde_json::from_str(&v).ok()))
     }
@@ -104,9 +178,9 @@ impl Kv {
     pub async fn set<T: Serialize>(&self, key: &str, value: &T, ttl: Duration) -> KvResult<()> {
         let raw = serde_json::to_string(value)?;
         let ttl = ttl.min(MAX_TTL);
-        match &self.backend {
-            Backend::Memory(c) => c.insert(key.to_owned(), (raw, Instant::now() + ttl)),
-            Backend::Redis { conn, .. } => {
+        match self.view(key) {
+            View::Memory(c) => c.insert(key.to_owned(), (raw, Instant::now() + ttl)),
+            View::Redis(conn) => {
                 let ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1);
                 conn.clone().pset_ex::<_, _, ()>(format!("{PREFIX}{key}"), raw, ms).await?;
             }
@@ -116,9 +190,9 @@ impl Kv {
 
     /// Reads and removes a value in one step, so it can be used once only.
     pub async fn take<T: DeserializeOwned>(&self, key: &str) -> KvResult<Option<T>> {
-        let raw = match &self.backend {
-            Backend::Memory(c) => c.remove(key).filter(|(_, until)| *until > Instant::now()).map(|(v, _)| v),
-            Backend::Redis { conn, .. } => {
+        let raw = match self.view(key) {
+            View::Memory(c) => c.remove(key).filter(|(_, until)| *until > Instant::now()).map(|(v, _)| v),
+            View::Redis(conn) => {
                 redis::cmd("GETDEL")
                     .arg(format!("{PREFIX}{key}"))
                     .query_async::<Option<String>>(&mut conn.clone())
@@ -129,9 +203,9 @@ impl Kv {
     }
 
     pub async fn delete(&self, key: &str) -> KvResult<()> {
-        match &self.backend {
-            Backend::Memory(c) => c.invalidate(key),
-            Backend::Redis { conn, .. } => conn.clone().del::<_, ()>(format!("{PREFIX}{key}")).await?,
+        match self.view(key) {
+            View::Memory(c) => c.invalidate(key),
+            View::Redis(conn) => conn.clone().del::<_, ()>(format!("{PREFIX}{key}")).await?,
         }
         Ok(())
     }
@@ -139,8 +213,8 @@ impl Kv {
     /// Adds one to a counter that starts when first counted and lasts `ttl`; returns the new count.
     pub async fn incr(&self, key: &str, ttl: Duration) -> KvResult<u64> {
         let ttl = ttl.min(MAX_TTL);
-        match &self.backend {
-            Backend::Memory(c) => {
+        match self.view(key) {
+            View::Memory(c) => {
                 let now = Instant::now();
                 let entry = c.entry(key.to_owned()).and_upsert_with(|old| match old {
                     Some(e) if e.value().1 > now => {
@@ -151,7 +225,7 @@ impl Kv {
                 });
                 Ok(entry.into_value().0.parse().unwrap_or(1))
             }
-            Backend::Redis { conn, .. } => {
+            View::Redis(conn) => {
                 let ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1);
                 let (count,): (u64,) = redis::pipe()
                     .atomic()
@@ -172,8 +246,8 @@ impl Kv {
     /// Takes one back from a live counter of [`Kv::incr`] (never below zero, keeping its expiry);
     /// a missing or expired counter stays missing.
     pub async fn decr(&self, key: &str) -> KvResult<()> {
-        match &self.backend {
-            Backend::Memory(c) => {
+        match self.view(key) {
+            View::Memory(c) => {
                 let now = Instant::now();
                 c.entry(key.to_owned()).and_upsert_with(|old| match old {
                     Some(e) if e.value().1 > now => {
@@ -184,7 +258,7 @@ impl Kv {
                     _ => ("0".to_owned(), now),
                 });
             }
-            Backend::Redis { conn, .. } => {
+            View::Redis(conn) => {
                 redis::cmd("EVAL")
                     .arg(
                         "if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end \
@@ -204,14 +278,14 @@ impl Kv {
     /// Sets the key only if it is absent; `true` when this call set it (a lock or a rate limit).
     pub async fn claim(&self, key: &str, ttl: Duration) -> KvResult<bool> {
         let ttl = ttl.min(MAX_TTL);
-        match &self.backend {
-            Backend::Memory(c) => {
+        match self.view(key) {
+            View::Memory(c) => {
                 let now = Instant::now();
                 let entry =
                     c.entry(key.to_owned()).or_insert_with_if(|| ("1".into(), now + ttl), |(_, until)| *until <= now);
                 Ok(entry.is_fresh() || entry.is_old_value_replaced())
             }
-            Backend::Redis { conn, .. } => {
+            View::Redis(conn) => {
                 let ms = u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX).max(1);
                 let set: Option<String> = redis::cmd("SET")
                     .arg(format!("{PREFIX}{key}"))
@@ -276,9 +350,25 @@ mod tests {
 
     #[test]
     fn events_survive_the_wire() {
-        for e in [Event::Invalidate, Event::Settings, Event::Notify(None), Event::Notify(Some(7))] {
+        let stale = [
+            Stale::All,
+            Stale::Perms,
+            Stale::Users,
+            Stale::User(3),
+            Stale::Role(4),
+            Stale::Tenant(5),
+            Stale::ApiTokens,
+            Stale::Revoked,
+        ];
+        for e in stale.map(Event::Invalidate).into_iter().chain([
+            Event::Settings,
+            Event::Notify(None),
+            Event::Notify(Some(7)),
+        ]) {
             assert_eq!(Event::parse(&e.name()), Some(e));
         }
+        assert_eq!(Event::parse("invalidate:role:x"), None);
+        assert_eq!(Event::parse("invalidate:menu:1"), None);
         assert_eq!(Event::parse("notify:x"), None);
     }
 
@@ -292,6 +382,26 @@ mod tests {
         kv.set("b", &1u8, Duration::from_millis(30)).await.unwrap();
         tokio::time::sleep(Duration::from_millis(60)).await;
         assert_eq!(kv.get::<u8>("b").await.unwrap(), None);
+    }
+
+    /// Flooding captchas pushes out only captchas: login failures and reset codes stay.
+    #[tokio::test]
+    async fn captchas_cannot_evict_security_state() {
+        let kv = Kv::memory_sized(1_000, 50);
+        assert!(is_bulk("captcha:abc") && !is_bulk("login-fails:demo") && !is_bulk("captcha-rate:1.2.3.4"));
+        kv.incr("login-fails:demo", Duration::from_secs(60)).await.unwrap();
+        kv.set("reset:a@example.com", &"123456", Duration::from_secs(60)).await.unwrap();
+        for i in 0..5_000 {
+            kv.set(&format!("captcha:{i}"), &"ABCD", Duration::from_secs(60)).await.unwrap();
+        }
+        let Backend::Memory { secure, bulk } = &kv.backend else { unreachable!() };
+        secure.run_pending_tasks();
+        bulk.run_pending_tasks();
+        assert!(bulk.entry_count() <= 50, "captchas stay within their store: {}", bulk.entry_count());
+        assert_eq!(secure.entry_count(), 2);
+        assert_eq!(kv.incr("login-fails:demo", Duration::from_secs(60)).await.unwrap(), 2);
+        assert_eq!(kv.get::<String>("reset:a@example.com").await.unwrap().as_deref(), Some("123456"));
+        assert_eq!(kv.get::<String>("captcha:4999").await.unwrap().as_deref(), Some("ABCD"), "recent ones work");
     }
 
     #[tokio::test]

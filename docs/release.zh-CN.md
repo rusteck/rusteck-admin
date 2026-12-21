@@ -12,7 +12,7 @@
 - [ ] 默认安全：生产说明强调 `JWT_SECRET`；`CODEGEN_ROOT` 仅开发
 - [ ] `CONTRIBUTING` / `SECURITY` / Issue · PR 模板齐全
 - [ ] 截图与演示账号说明不过期（`admin` / `demo` 或向导）
-  - 界面有变化时重拍 `docs/screenshots/`（15 页 × 中英 = 30 张）：先 `cd web && pnpm build`，用新库起服务（`cd server && DATABASE_URL='sqlite:///tmp/rusteck-shots.db?mode=rwc' STATIC_DIR=../web/dist SETUP_TOKEN=screenshots CODEGEN_ROOT=/srv/rusteck cargo run --release`），再 `cd web && pnpm screenshots`（脚本 `web/scripts/screenshots.mjs`：完成初始化向导、灌入 example.com 演示数据，用本机 Google Chrome 按 1440×900 @2x 拍；不开 `DEMO_MODE`，登录页即自部署时的样子）；最后 `oxipng -o max --strip safe docs/screenshots/*.png` 无损压缩
+  - 界面有变化时重拍 `docs/screenshots/`（15 页 × 中英 = 30 张）：先 `cd web && pnpm build`，用新库起服务（`cd server && DATABASE_URL='sqlite:///tmp/rusteck-shots.db?mode=rwc' SETUP_TOKEN=screenshots CODEGEN_ROOT=/srv/rusteck cargo run --release`），再 `cd web && pnpm screenshots`（脚本 `web/scripts/screenshots.mjs`：完成初始化向导、灌入 example.com 演示数据，用本机 Google Chrome 按 1440×900 @2x 拍；不开 `DEMO_MODE`，登录页即自部署时的样子）；最后 `oxipng -o max --strip safe docs/screenshots/*.png` 无损压缩
 
 ## 打标签
 
@@ -41,7 +41,7 @@ git push origin v0.1.0
 
 ```bash
 DEMO_MODE=true                 # 拦截改公开账号、系统设置、上传、API token、邮件 / AI 等写操作
-DEMO_ACCOUNTS=admin:<公开密码>,demo:123456   # 登录页展示，且这些账号不能被改密 / 删除
+DEMO_ACCOUNTS=admin:<公开密码>,demo:<demo 公开密码>   # 登录页展示，且这些账号不能被改密 / 删除
 JWT_SECRET=<长随机>
 DATABASE_URL=postgres://…
 SETUP_TOKEN=<仅运维可知，reset.sh 用它自动完成初始化>

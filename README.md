@@ -4,7 +4,7 @@
 Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, codegen, and multi-tenancy — then ship **one release binary** (API + SPA + Swagger).
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.2.0"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, cod
 
 <p align="center">
   English | <a href="README.zh-CN.md">简体中文</a>
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4">v0.1.4</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.2.0">v0.2.0</a>
   · <a href="docs/getting-started.md">Getting started</a>
 </p>
 
@@ -47,7 +47,7 @@ The Rust ecosystem still lacks a **batteries-included admin scaffold**: auth, me
 |---|---|
 | URL | `https://<demo-domain>` |
 | Super Admin | `admin` / `<demo-password>` |
-| Limited user | `demo` / `123456` |
+| Limited user | `demo` / `<demo-user-password>` |
 
 Data is wiped every night (04:00 UTC+8); please don't enter real information. Uploads, system settings and changes to these accounts are disabled there.
 
@@ -153,15 +153,19 @@ cd web && pnpm install && pnpm dev
 | Account | Password | Access |
 |---------|----------|--------|
 | `admin` (or the name you chose) | the one you set in the wizard | Full |
-| `demo` | `123456` | Dashboard + profile; only if you tick "Keep the demo account" in the wizard |
+| `demo` | the one you set in the wizard | Dashboard + profile; only if you tick "Keep the demo account" in the wizard, which then asks for a new password (the seeded `123456` is public) |
 
 ### 3.3 Production
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # first: the release build embeds web/dist
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+The binary is the whole app: `web/dist` is compiled into it, so copy just `target/release/rusteck-server`; no `STATIC_DIR` and no `web/dist` next to it are needed (before 0.2.0 they were). It sends hashed `assets/` with a one-year cache (and the `.br` / `.gz` files `pnpm build` writes next to them when the browser accepts them), `index.html` with `no-cache`, and `index.html` for any other page path so the SPA's router takes over. Without a `web/dist` the server still compiles and serves the API only (cargo prints a warning); debug builds read `web/dist` from disk at run time instead of embedding it. Set `STATIC_DIR` to serve another build from disk without recompiling.
+
+Pages are sent with a Content-Security-Policy (scripts only from the site itself, the inline theme script of `index.html` allowed by its hash, no `eval`), `X-Frame-Options: SAMEORIGIN` / `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that turns off camera, microphone, location and the like. The sign-in token lives in `localStorage`, so the CSP is the backstop against XSS: an injected `<script>` or `onerror=` cannot run to read it. `/swagger-ui` gets a looser policy of its own (inline styles, `data:` images). Policy and reasoning: `server/src/web.rs`.
 
 ## 4. Tech stack
 
@@ -200,7 +204,7 @@ rusteck-admin/
 ### Permission pipeline
 
 ```text
-request → require_auth → operation log (writes) → require_permission → handler
+request → require_auth → demo guard (DEMO_MODE only) → operation log (writes) → require_permission → handler
 ```
 
 Tiers: **public** → **session** → **protected** (granted API).
@@ -226,7 +230,9 @@ Tiers: **public** → **session** → **protected** (granted API).
 
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# dependency audit (the Audit workflow): needs cargo-deny installed
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 Latency smoke: `./scripts/bench.sh` (set `BENCH_TOKEN` to include auth-only endpoints such as `/api/metrics`) — see [docs/benchmark.md](docs/benchmark.md).
@@ -243,7 +249,7 @@ Environment variables (or `server/.env`):
 | `SERVER_ADDR` | `0.0.0.0:8080` | |
 | `JWT_SECRET` | random per start | **set in production** |
 | `JWT_EXPIRE_HOURS` | `24` | |
-| `STATIC_DIR` | unset | serve built frontend from `/` |
+| `STATIC_DIR` | unset | not needed: release binaries carry the front end. Set it only to serve another build from disk at `/` instead of the embedded one |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | `uploads` / `10` | media storage / size |
 | `STORAGE` | `local` | `s3` for S3-compatible buckets |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | – / `us-east-1` / – | |
@@ -256,16 +262,17 @@ Environment variables (or `server/.env`):
 | `DEMO_ACCOUNTS` | – | `user:password,…` published on a demo's login page |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | |
-| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never); behind a proxy on a public address, raise it or set `0` |
+| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never) |
+| `TRUSTED_PROXIES` | unset (none) | reverse proxies whose `X-Forwarded-For` is believed, e.g. `10.0.0.0/8,127.0.0.1`; unset, the socket peer is the client. **Set it behind a proxy**, or every visitor shares the proxy's address (logs, login and captcha limits) |
 | `SINGLE_LOGIN` | `false` | new sign-in ends other sessions |
 | `SCHEDULER` | `true` | run cron jobs in this process |
 | `QUEUE_WORKERS` | `4` | `0` = leave queue to other instances |
 | `REDIS_URL` | unset | multi-instance shared captchas / cache events |
 | `SETUP_TOKEN` | random per start | first-run wizard |
-| `ANTHROPIC_API_KEY` | unset | AI assist (Claude) |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL` | unset / Anthropic | AI assist (Claude); base URL for a proxy |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | unset / OpenAI | OpenAI-compatible AI |
-| `AI_MODEL` / `AI_PROVIDER` | `claude-opus-5-5` / – | |
-| `CODEGEN_ROOT` | unset | write generated code; **dev only** |
+| `AI_MODEL` / `AI_PROVIDER` | `claude-opus-5-5` / – | model (required with OpenAI); `anthropic` or `openai` when both keys are set |
+| `CODEGEN_ROOT` | unset | write generated code; **dev only**: outside a debug build with `RUSTECK_DEV=1` the server logs a warning and the server monitor shows it |
 | `RUST_LOG` | `rusteck_server=info,tower_http=info` | |
 
 ## 9. Contributing

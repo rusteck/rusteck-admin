@@ -28,15 +28,17 @@ cd web && pnpm install && pnpm dev
 
 - UI: http://localhost:5173  
 - API / Swagger: http://localhost:8080/swagger-ui  
-- Accounts: the first start opens the setup wizard (token in the server log), which replaces the default `admin` / `123456` with the administrator name and password you choose; `demo` / `123456` (limited) stays only if you keep it there
+- Accounts: the first start opens the setup wizard (token in the server log), which replaces the default `admin` / `123456` with the administrator name and password you choose; `demo` (limited) stays only if you keep it there, with a new password you set in the wizard
 
 ## C. Production (one binary)
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # first: the release build embeds web/dist
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+The front end is compiled into the binary, so that one file is all you deploy and `STATIC_DIR` is not needed; set it only to serve another build from disk instead. See [README · Production](../README.md#33-production).
 
 ## D. Deploy to Render
 

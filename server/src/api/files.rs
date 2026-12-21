@@ -95,7 +95,7 @@ async fn list_files(
         query = query.filter(file::Column::UploaderId.is_in(visible));
     }
     if let Some(kw) = q.keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        query = query.filter(file::Column::Name.like(format!("%{kw}%")));
+        query = query.filter(file::Column::Name.like(super::like_contains(kw)));
     }
     if let Some(kind) = q.kind.as_deref().filter(|k| !k.is_empty()) {
         query = query.filter(file::Column::Kind.eq(kind));

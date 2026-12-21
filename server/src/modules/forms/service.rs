@@ -237,8 +237,9 @@ pub async fn list(state: &AppState, current: &CurrentUser, q: &PageQuery) -> Res
         query = query.filter(form::Column::TenantId.eq(t));
     }
     if let Some(k) = q.keyword() {
-        query =
-            query.filter(sea_orm::Condition::any().add(form::Column::Name.like(&k)).add(form::Column::Key.like(&k)));
+        query = query.filter(
+            sea_orm::Condition::any().add(form::Column::Name.like(k.clone())).add(form::Column::Key.like(k.clone())),
+        );
     }
     let paginator = query.paginate(&state.db, page_size);
     let total = paginator.num_items().await?;

@@ -12,8 +12,8 @@
 rusteck-admin/                 ← 仓库根（开源元数据 + 部署入口）
 ├── README.md / README.zh-CN.md
 ├── LICENSE / CHANGELOG / CONTRIBUTING* / SECURITY
-├── Dockerfile / docker-compose.yml
-├── .github/                   ← CI、Issue / PR 模板
+├── Dockerfile / docker-compose.yml / render.yaml
+├── .github/                   ← CI、依赖审计、Issue / PR 模板
 ├── deploy/demo/               ← 公开演示站（Compose + Caddy + 每晚重置）
 ├── docs/                      ← 教程、截图、本说明
 ├── scripts/                   ← 辅助脚本（如压测）
@@ -32,11 +32,12 @@ rusteck-admin/                 ← 仓库根（开源元数据 + 部署入口）
 | `CHANGELOG.md` | 版本更新记录 |
 | `CONTRIBUTING.md` / `CONTRIBUTING.zh-CN.md` | 如何提 PR / 本地检查 |
 | `SECURITY.md` | 漏洞反馈方式（GitHub Security 会认这个文件名） |
-| `Dockerfile` | 打出「单镜像」：后端 + 前端静态资源 |
+| `Dockerfile` | 打出「单镜像」：前端构建编译进后端二进制，镜像里只有这一个文件 |
 | `docker-compose.yml` | 本地 Postgres / Redis，以及 `--profile demo` 演示 |
+| `render.yaml` | Render 一键部署（Blueprint） |
 | `.gitignore` / `.dockerignore` | 忽略本地与镜像构建无关文件 |
 | `deploy/demo/` | VPS 公开演示站部署：见 [demo-site.zh-CN.md](demo-site.zh-CN.md) |
-| `.github/` | Actions CI、Issue / PR 模板 |
+| `.github/` | Actions（CI、依赖审计、发布镜像）、Issue / PR 模板 |
 
 这些**不会**和业务代码搅在一起；克隆下来看到一堆根文件，和 gin-vue-admin、多数开源脚手架一样。
 
@@ -49,6 +50,7 @@ server/
 ├── Cargo.toml / Cargo.lock    # Rust 依赖
 ├── .env.example               # 环境变量样例（复制为 .env）
 ├── rustfmt.toml
+├── deny.toml                  # cargo deny：依赖漏洞、许可证、来源检查
 ├── src/
 │   ├── main.rs                # 进程入口
 │   ├── lib.rs                 # 组装路由、中间件、队列等

@@ -6,8 +6,8 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i64,
     pub name: String,
-    /// Stable identifier. The role whose code is `admin` bypasses API checks.
-    #[sea_orm(unique)]
+    /// Stable identifier, unique within its tenant (index [`crate::migration::ROLE_CODE_INDEX`]).
+    /// The platform's role whose code is `admin` bypasses API checks.
     pub code: String,
     pub description: Option<String>,
     /// Whose records the role sees in lists: `all`, `roles`, `self`, `dept` or `dept_and_below`.

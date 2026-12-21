@@ -48,7 +48,8 @@ pub struct DictVo {
 async fn list_dicts(State(state): State<AppState>, Query(q): Query<PageQuery>) -> ApiResult<Vec<DictVo>> {
     let mut query = dict::Entity::find().order_by_asc(dict::Column::Id);
     if let Some(kw) = q.keyword() {
-        query = query.filter(Condition::any().add(dict::Column::Name.like(&kw)).add(dict::Column::Code.like(&kw)));
+        query = query
+            .filter(Condition::any().add(dict::Column::Name.like(kw.clone())).add(dict::Column::Code.like(kw.clone())));
     }
     let mut list = Vec::new();
     for d in query.all(&state.db).await? {

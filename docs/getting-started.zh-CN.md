@@ -101,7 +101,7 @@ pnpm dev
 | 账号 | 密码 | 权限 |
 |------|------|------|
 | `admin`（或向导里改的名字） | 向导里设置的密码 | 全部 |
-| `demo` | `123456` | 仅仪表盘与个人中心；仅当向导里勾选「保留演示账号」时存在 |
+| `demo` | 向导里为它设置的新密码 | 仅仪表盘与个人中心；仅当向导里勾选「保留演示账号」时存在 |
 
 ### 6. 常用入口
 
@@ -115,12 +115,11 @@ pnpm dev
 
 ## 方式 C：生产部署（单二进制）
 
-1. 构建前端：`cd web && pnpm build`
+1. 构建前端：`cd web && pnpm build`（必须先做：release 构建会把 `web/dist` 编进二进制）
 2. 构建后端：`cd server && cargo build --release`
-3. 运行：
+3. 运行（只需这一个文件，无需设置 `STATIC_DIR`；只有想改用磁盘上的另一份前端时才设它）：
 
 ```bash
-export STATIC_DIR=../web/dist
 export JWT_SECRET='请换成足够长的随机串'
 export DATABASE_URL='postgres://…'
 ./server/target/release/rusteck-server
