@@ -31,7 +31,7 @@ async fn choose_database(config: &Config) -> anyhow::Result<String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let token = config.settings.setup_token.as_deref().map(std::sync::Arc::from);
     if let Some(token) = &token {
-        tracing::warn!("no database configured: open /setup?token={token} to choose one");
+        tracing::warn!("no database configured: open {} to choose one", rusteck_server::api::setup::setup_link(token));
     }
     let app =
         with_static(dbsetup::router(token, config.database_file.clone(), tx), config).layer(TraceLayer::new_for_http());

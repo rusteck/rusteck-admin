@@ -156,7 +156,9 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
     }
     if api::params::get(&db, api::setup::INITIALIZED).await?.as_deref() == Some("false") {
         match &setup_token {
-            Some(token) => tracing::warn!("first-run setup is pending: open /setup?token={token} to finish it"),
+            Some(token) => {
+                tracing::warn!("first-run setup is pending: open {} to finish it", api::setup::setup_link(token))
+            }
             None => tracing::warn!(
                 "first-run setup is pending and needs no token: whoever opens /setup first gets the admin account"
             ),

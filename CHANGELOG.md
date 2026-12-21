@@ -14,6 +14,10 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - Maximize content: a button on the tab bar and an item in the tab menu hide the sidebar and header so the page fills the window; Escape (or the button) restores it. Not saved across reloads
 - Browser tab titles read `{page} - {site name}` (sign-in, setup and forgot-password pages too) instead of always `rusteck admin`; a page can name its own tab and browser tab with `useTabTitle('Edit Alice')` (`web/src/lib/tab-title.ts`)
 
+### Changed
+
+- A page tab shows its title as a tooltip only when the label is cut off; it used to repeat the visible title on every hover
+
 ### Fixed
 
 - Chinese screens showed the menus Departments and Positions and the buttons Export, Import, Destroy, Run, Upload, Rename, Resolve, Revoke, Import package and Download package in English; a web test now fails when a title seeded by the server (`server/src/**/*.rs`) has no Chinese translation
@@ -22,10 +26,9 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - The search button showed `⌘K` on Windows and Linux too; it shows `Ctrl K` there
 - After the session expired (or any sign-out by a 401), signing in again went to the home page; it now returns to the page the user was on (`/login?redirect=…`, followed only for paths on the same site)
 - The accent colors in Interface settings were labelled with their internal keys (`blue`, `violet`) in both languages
-
-### Changed
-
-- A page tab shows its title as a tooltip only when the label is cut off; it used to repeat the visible title on every hover
+- Web: collapsing the sidebar left each menu label squeezed into the icon column, wrapped one character per line (权限管理 stacked as 权/管), and the logo text clipped beside the mark. The collapsed sidebar now shows centred icons only, with the title in a tooltip; groups open their pages in a flyout on hover or click (nested groups as submenus) and stay highlighted while one of their pages is open; the logo shows only its mark. Labels stay on one line and fade while the width animates instead of reflowing. The mix-mode rail wraps English titles between words instead of mid-word and opens a flyout when collapsed. The collapsed state now really survives a reload (it was saved in a cookie that nothing read). On phones the sidebar is a full drawer that closes once a page is chosen. Menus with no known icon show their first letter instead of an empty circle, and the seeded Departments / Positions icons (`Network`, `Briefcase`) are now in the icon set
+- The `/setup?token=…` link in the server log percent-encodes the token, so a Render-generated (base64) `SETUP_TOKEN` containing `+` or `/` works from the link; `SETUP_TOKEN` is trimmed, so a pasted trailing space or newline no longer makes every token wrong
+- Getting started (Render): the token must equal `SETUP_TOKEN` exactly, and a changed value needs **Save and deploy**
 
 ## [0.1.3] — 2026-12-20
 
