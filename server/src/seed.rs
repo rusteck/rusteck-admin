@@ -533,7 +533,12 @@ async fn org_structure(txn: &DatabaseTransaction) -> anyhow::Result<()> {
 
 /// Grants every menu (page + buttons) for these paths to the admin role if not already held.
 async fn grant_menus_to_admin(txn: &DatabaseTransaction, pages: &[Page]) -> anyhow::Result<()> {
-    let Some(admin) = role::Entity::find().filter(role::Column::Code.eq(ADMIN_ROLE)).one(txn).await? else {
+    let admin = role::Entity::find()
+        .filter(role::Column::TenantId.eq(crate::tenant::PLATFORM))
+        .filter(role::Column::Code.eq(ADMIN_ROLE))
+        .one(txn)
+        .await?;
+    let Some(admin) = admin else {
         return Ok(());
     };
     let paths: Vec<&str> = pages.iter().map(|p| p.path).collect();

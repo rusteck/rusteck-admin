@@ -240,6 +240,7 @@ impl Caches {
             && u.tenant_id == crate::tenant::PLATFORM
             && role::Entity::find()
                 .filter(role::Column::Id.is_in(role_ids.clone()))
+                .filter(role::Column::TenantId.eq(crate::tenant::PLATFORM))
                 .filter(role::Column::Code.eq(ADMIN_ROLE))
                 .one(db)
                 .await?

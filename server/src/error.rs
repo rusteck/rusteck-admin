@@ -68,9 +68,23 @@ pub enum AppError {
     #[error("{0}")]
     BadGateway(String),
     #[error(transparent)]
-    Db(#[from] DbErr),
+    Db(DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+}
+
+/// A unique constraint the database refused (Postgres 23505, MySQL 1062/1586/…, SQLite 2067/1555)
+/// is a conflict, not a server fault: two requests raced past the same existence check. The
+/// database's own message names the constraint and the clashing values (possibly another
+/// tenant's), so it is logged, never returned.
+impl From<DbErr> for AppError {
+    fn from(e: DbErr) -> Self {
+        if let Some(sea_orm::SqlErr::UniqueConstraintViolation(detail)) = e.sql_err() {
+            tracing::debug!(%detail, "unique constraint violation");
+            return Self::Conflict("a record with the same unique value already exists".into());
+        }
+        Self::Db(e)
+    }
 }
 
 impl AppError {
