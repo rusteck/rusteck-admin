@@ -158,10 +158,14 @@ cd web && pnpm install && pnpm dev
 ### 3.3 Production
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # first: the release build embeds web/dist
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+The binary is the whole app: `web/dist` is compiled into it, so copy just `target/release/rusteck-server`. It sends hashed `assets/` with a one-year cache (and the `.br` / `.gz` files `pnpm build` writes next to them when the browser accepts them), `index.html` with `no-cache`, and `index.html` for any other page path so the SPA's router takes over. Without a `web/dist` the server still compiles and serves the API only (cargo prints a warning); debug builds read `web/dist` from disk at run time instead of embedding it. Set `STATIC_DIR` to serve another build from disk without recompiling.
+
+Pages are sent with a Content-Security-Policy (scripts only from the site itself, the inline theme script of `index.html` allowed by its hash, no `eval`), `X-Frame-Options: SAMEORIGIN` / `frame-ancestors 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy` that turns off camera, microphone, location and the like. The sign-in token lives in `localStorage`, so the CSP is the backstop against XSS: an injected `<script>` or `onerror=` cannot run to read it. `/swagger-ui` gets a looser policy of its own (inline styles, `data:` images). Policy and reasoning: `server/src/web.rs`.
 
 ## 4. Tech stack
 
@@ -243,7 +247,7 @@ Environment variables (or `server/.env`):
 | `SERVER_ADDR` | `0.0.0.0:8080` | |
 | `JWT_SECRET` | random per start | **set in production** |
 | `JWT_EXPIRE_HOURS` | `24` | |
-| `STATIC_DIR` | unset | serve built frontend from `/` |
+| `STATIC_DIR` | unset | serve this built frontend from `/` instead of the one compiled into the binary |
 | `UPLOAD_DIR` / `UPLOAD_MAX_MB` | `uploads` / `10` | media storage / size |
 | `STORAGE` | `local` | `s3` for S3-compatible buckets |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` | – / `us-east-1` / – | |

@@ -6,6 +6,12 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The release binary now contains the front end: `web/dist` is compiled in (rust-embed), so the one file serves API, pages and Swagger as the README says. `STATIC_DIR` still serves a build from disk instead; debug builds read `web/dist` at run time, and without one the server still compiles (API only, with a cargo warning). The Docker image no longer copies `web/dist` separately or sets `STATIC_DIR`, and a `STATIC_DIR` without an `index.html` (such as the old image's `/app/web`) falls back to the embedded build with a warning
+- Pages: hashed `assets/` are cached for a year, `index.html` is `no-cache` with an `ETag`, missing files under `assets/` (or with an extension) are 404 instead of `index.html`, text types say `charset=utf-8`, and `pnpm build` writes `.br` / `.gz` copies of the assets that the server sends to browsers that accept them
+- Security headers on pages: a Content-Security-Policy (scripts from the site only, the inline theme script by hash, no `unsafe-eval`; inline styles, `data:` / `https:` images and `http(s)` frames for embedded menus allowed), `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` and a `Permissions-Policy`. Swagger UI has its own looser policy; API responses get `nosniff`. The token stays in `localStorage`; the CSP is the XSS backstop
+
 ## [0.1.4] — 2026-12-21
 
 ### Added

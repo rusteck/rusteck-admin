@@ -158,10 +158,14 @@ cd web && pnpm install && pnpm dev
 ### 3.3 生产部署
 
 ```bash
-cd web && pnpm build
+cd web && pnpm build                # 先构建前端：release 构建会把 web/dist 编进二进制
 cd ../server && cargo build --release
-STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
+
+二进制就是整个应用：`web/dist` 已编译进去，部署只需拷贝 `target/release/rusteck-server`。带 hash 的 `assets/` 缓存一年（浏览器支持时直接发送 `pnpm build` 预先生成的 `.br` / `.gz`），`index.html` 为 `no-cache`，其余页面路径都返回 `index.html` 交给前端路由。没有 `web/dist` 也能编译，只是只提供 API（cargo 会给出警告）；debug 构建不内嵌，运行时从磁盘读取 `web/dist`。设置 `STATIC_DIR` 可在不重新编译的情况下改用磁盘上的另一份前端。
+
+页面响应带有 Content-Security-Policy（脚本只允许本站，`index.html` 的内联主题脚本按 hash 放行，不允许 `eval`）、`X-Frame-Options: SAMEORIGIN` / `frame-ancestors 'self'`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: strict-origin-when-cross-origin`，以及关闭摄像头、麦克风、定位等能力的 `Permissions-Policy`。登录令牌保存在 `localStorage`，CSP 是 XSS 的兜底：注入的 `<script>` 或 `onerror=` 无法执行，也就读不到令牌。`/swagger-ui` 使用单独放宽的策略（允许内联样式与 `data:` 图片）。具体策略与理由见 `server/src/web.rs`。
 
 ### 3.4 常用配置
 
@@ -177,6 +181,7 @@ STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-
 | `QUEUE_WORKERS` | 本进程后台任务并发；`0` 表示本机不跑队列 |
 | `CODEGEN_ROOT` | 代码生成写入仓库根；**仅开发环境** |
 | `SETUP_TOKEN` | 初始化向导令牌；不设则启动时随机打印 |
+| `STATIC_DIR` | 改用磁盘上的这份前端构建，而不是编译进二进制的那份 |
 
 更完整列表见 [英文 README · Configuration](README.md#configuration)。
 

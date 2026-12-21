@@ -58,7 +58,7 @@ Release binary:
 
 ```bash
 cd server && cargo build --release
-# STATIC_DIR=../web/dist JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
+# JWT_SECRET=… DATABASE_URL=… ./target/release/rusteck-server
 ```
 
 ## Memory
