@@ -47,7 +47,7 @@ services:
     image: redis:7-alpine
     profiles: ["redis"]
     restart: unless-stopped
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "48mb", "--maxmemory-policy", "volatile-ttl"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -69,8 +69,11 @@ services:
       SETUP_TOKEN: ${SETUP_TOKEN:?set SETUP_TOKEN in .env (openssl rand -hex 32)}
       DEMO_MODE: "true"
       # Shown on the login page; these accounts can't be re-passworded, edited or deleted.
-      # `demo` / 123456 is the seeded limited account (kept by reset.sh).
-      DEMO_ACCOUNTS: "${DEMO_ADMIN_USER:-admin}:${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD in .env},demo:123456"
+      # `demo` is the seeded limited account, kept by reset.sh with DEMO_USER_PASSWORD.
+      DEMO_ACCOUNTS: "${DEMO_ADMIN_USER:-admin}:${DEMO_ADMIN_PASSWORD:?set DEMO_ADMIN_PASSWORD in .env},demo:${DEMO_USER_PASSWORD:?set DEMO_USER_PASSWORD in .env}"
+      # Only Caddy reaches this container (no published ports), from the Compose network: believe
+      # the X-Forwarded-For hop it appends, so logs and login limits see the visitor.
+      TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
       REDIS_URL: ${REDIS_URL:-}
       # Everyone knows the passwords: locking a username would only lock visitors out.
       # Failed logins are still limited per IP (MAX_IP_LOGIN_FAILURES) and ask for a captcha.

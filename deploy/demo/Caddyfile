@@ -26,7 +26,7 @@
 	}
 
 	# Caddy replaces any client-sent X-Forwarded-For with the real client address; the server
-	# rate-limits failed logins by that last hop because Caddy talks to it from a private address.
+	# believes that hop because Compose sets TRUSTED_PROXIES to the private ranges Caddy talks from.
 	reverse_proxy admin:8080
 
 	# While reset.sh restarts the server (about half a minute every night).
