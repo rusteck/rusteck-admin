@@ -190,6 +190,6 @@ async fn delete_token(State(state): State<AppState>, current: CurrentUser, Path(
         return Err(AppError::not_found("API token"));
     }
     // Other instances stop accepting it within a request, not a minute.
-    state.cache.invalidate();
+    state.cache.invalidate_for(crate::security::Stale::ApiTokens);
     ok_empty()
 }

@@ -82,7 +82,7 @@ async fn codegen_previews_writes_and_removes_plugins() {
     };
     let module = by_suffix(&files, "mod.rs");
     let service = by_suffix(&files, "service.rs");
-    assert!(service.contains("Column::Title.like(&kw)"), "{service}");
+    assert!(service.contains("Column::Title.like(kw.clone())"), "{service}");
     assert!(module.contains("\"图书\""), "{module}");
     let entity = by_suffix(&files, "entity.rs");
     assert!(entity.contains("pub price: Option<f64>") && !entity.contains(" Eq,"), "{entity}");

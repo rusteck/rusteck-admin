@@ -190,3 +190,31 @@ async fn media_categories_hold_files_and_fold_into_their_parent() {
     assert_eq!(count(format!("category={sub}")).await, 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The media library's name search takes `%` and `_` literally.
+#[tokio::test]
+async fn file_search_matches_wildcards_literally() {
+    let dir = std::env::temp_dir().join(format!("rusteck-like-{}", uuid::Uuid::new_v4().simple()));
+    let settings = rusteck_server::Settings {
+        storage: rusteck_server::storage::Storage::new(dir.clone(), 1024),
+        ..test_settings()
+    };
+    let app = rusteck_server::build_app_with(test_db().await, Jwt::new("test-secret", 1), settings).await.unwrap();
+    let admin = login(&app, "admin").await;
+    for name in ["a_b.png", "axb.png", "100%.png", "1000.png"] {
+        let (status, body) = upload(&app, "/api/files", &admin, name, b"\x89PNG fake").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let names = |keyword: &'static str| {
+        let (app, admin) = (app.clone(), admin.clone());
+        async move {
+            let (_, res) = call(&app, Method::GET, &format!("/api/files?keyword={keyword}"), Some(&admin), None).await;
+            let list: Vec<Value> = res["data"]["list"].as_array().unwrap().clone();
+            list.iter().map(|f| f["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(names("a_b").await, ["a_b.png"]);
+    assert_eq!(names("100%25").await, ["100%.png"]);
+    assert_eq!(names(".png").await.len(), 4);
+    let _ = std::fs::remove_dir_all(dir);
+}

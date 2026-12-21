@@ -152,3 +152,151 @@ async fn tenants_are_kept_apart() {
         StatusCode::OK
     );
 }
+
+async fn tenant_admin(app: &axum::Router, admin: &str, code: &str) -> String {
+    let body =
+        json!({"code": code, "name": code, "admin_username": format!("{code}_admin"), "admin_password": "123456"});
+    let (status, res) = call(app, Method::POST, "/api/tenants", Some(admin), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    login(app, &format!("{code}_admin")).await
+}
+
+async fn create_role(app: &axum::Router, token: &str, code: &str) -> (StatusCode, serde_json::Value) {
+    call(app, Method::POST, "/api/roles", Some(token), Some(json!({"name": code, "code": code}))).await
+}
+
+/// Role codes are unique within a tenant only, and a clash never reveals another tenant's roles.
+#[tokio::test]
+async fn role_codes_are_unique_per_tenant() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let acme = tenant_admin(&app, &admin, "acme").await;
+    let globex = tenant_admin(&app, &admin, "globex").await;
+
+    let (status, res) = create_role(&app, &acme, "finance").await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    let acme_finance = res["data"].as_i64().unwrap();
+    assert_eq!(create_role(&app, &globex, "finance").await.0, StatusCode::OK, "another tenant's code is free");
+    assert_eq!(create_role(&app, &admin, "finance").await.0, StatusCode::OK, "so is the platform's");
+    assert_eq!(create_role(&app, &acme, "user").await.0, StatusCode::OK, "the platform's `user` is no clash");
+
+    let (status, res) = create_role(&app, &acme, "finance").await;
+    assert_eq!((status, res["msg"].as_str()), (StatusCode::CONFLICT, Some("role code finance already exists")));
+    let rename = json!({"name": "Finance", "code": "user"});
+    let (status, _) = call(&app, Method::PUT, &format!("/api/roles/{acme_finance}"), Some(&acme), Some(rename)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "its own `user` role");
+    let rename = json!({"name": "Finance", "code": "globex_admin"});
+    let (status, res) = call(&app, Method::PUT, &format!("/api/roles/{acme_finance}"), Some(&acme), Some(rename)).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+
+    // A tenant code that ends up like another tenant's admin role code is fine too.
+    let (_, created) = create_role(&app, &admin, "initech_admin").await;
+    assert!(created["data"].is_i64());
+    tenant_admin(&app, &admin, "initech").await;
+}
+
+/// Requests racing past the existence check meet the database's unique index: 409, not 500.
+#[tokio::test]
+async fn racing_duplicate_roles_conflict() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let results = futures::future::join_all((0..8).map(|_| create_role(&app, &admin, "race"))).await;
+    let mut statuses: Vec<StatusCode> = results.into_iter().map(|(s, _)| s).collect();
+    statuses.sort();
+    assert_eq!(statuses[0], StatusCode::OK);
+    assert!(statuses[1..].iter().all(|s| *s == StatusCode::CONFLICT), "{statuses:?}");
+}
+
+/// Whatever the database (Postgres 23505, MySQL 1062, SQLite 2067), a unique violation is a 409
+/// whose message names neither the table nor the clashing value.
+#[tokio::test]
+async fn unique_violations_map_to_conflict() {
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
+    use rusteck_server::{entity::role, error::AppError};
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let db = test_db().await;
+    let _ =
+        rusteck_server::build_app_with(db.clone(), rusteck_server::auth::Jwt::new("test-secret", 1), test_settings())
+            .await
+            .unwrap();
+    let row = |tenant_id: i64| role::ActiveModel {
+        name: Set("Dup".into()),
+        code: Set("user".into()),
+        description: Set(None),
+        data_scope: Set("all".into()),
+        home_path: Set("/dashboard".into()),
+        tenant_id: Set(tenant_id),
+        created_at: Set(chrono::Utc::now().into()),
+        updated_at: Set(chrono::Utc::now().into()),
+        ..Default::default()
+    };
+    // The seeded platform role `user` again.
+    let err = row(0).insert(&db).await.unwrap_err();
+    let res = AppError::from(err).into_response();
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(!body.contains("sys_roles") && !body.contains("user"), "{body}");
+    // The same code in another tenant is allowed.
+    row(42).insert(&db).await.unwrap();
+}
+
+/// An install from before per-tenant codes (a unique on `code` alone) is upgraded in place,
+/// keeping every role and id.
+#[tokio::test]
+async fn upgrade_scopes_role_codes_to_the_tenant() {
+    use sea_orm::{ConnectionTrait, DbBackend};
+    let db = test_db().await;
+    let jwt = || rusteck_server::auth::Jwt::new("test-secret", 1);
+    let _ = rusteck_server::build_app_with(db.clone(), jwt(), test_settings()).await.unwrap();
+
+    // Back to the old schema, as the entity used to create it.
+    let index = rusteck_server::migration::ROLE_CODE_INDEX;
+    match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.execute_unprepared(&format!("DROP INDEX \"{index}\"")).await.unwrap();
+            db.execute_unprepared("ALTER TABLE sys_roles ADD CONSTRAINT sys_roles_code_key UNIQUE (code)")
+                .await
+                .unwrap();
+        }
+        DbBackend::MySql => {
+            db.execute_unprepared(&format!(
+                "ALTER TABLE sys_roles DROP INDEX `{index}`, ADD UNIQUE KEY `code` (`code`)"
+            ))
+            .await
+            .unwrap();
+        }
+        _ => {
+            let row = db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    DbBackend::Sqlite,
+                    "SELECT sql FROM sqlite_master WHERE name = 'sys_roles'",
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            let ddl: String = row.try_get_by_index(0).unwrap();
+            let old = ddl.replacen("\"code\" varchar NOT NULL", "\"code\" varchar NOT NULL UNIQUE", 1);
+            assert_ne!(old, ddl, "{ddl}");
+            db.execute_unprepared("ALTER TABLE sys_roles RENAME TO sys_roles_tmp").await.unwrap();
+            db.execute_unprepared(&old).await.unwrap();
+            db.execute_unprepared("INSERT INTO sys_roles SELECT * FROM sys_roles_tmp").await.unwrap();
+            db.execute_unprepared("DROP TABLE sys_roles_tmp").await.unwrap();
+        }
+    }
+    db.execute_unprepared("DELETE FROM seaql_migrations WHERE version = 'm20261225_000001_role_code_per_tenant'")
+        .await
+        .unwrap();
+
+    let app = rusteck_server::build_app_with(db.clone(), jwt(), test_settings()).await.unwrap();
+    let admin = login(&app, "admin").await;
+    let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&admin), None).await;
+    assert_eq!(me["data"]["is_admin"], true, "roles and their ids survived");
+    let acme = tenant_admin(&app, &admin, "acme").await;
+    assert_eq!(create_role(&app, &acme, "user").await.0, StatusCode::OK, "codes are per tenant now");
+    assert_eq!(create_role(&app, &acme, "user").await.0, StatusCode::CONFLICT);
+    let manager = sea_orm_migration::SchemaManager::new(&db);
+    assert!(manager.has_index("sys_roles", index).await.unwrap());
+    assert!(manager.has_index("sys_roles", "idx-sys_roles-tenant_id").await.unwrap());
+}
