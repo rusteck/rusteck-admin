@@ -30,14 +30,18 @@ env_get() {
 SETUP_TOKEN="$(env_get SETUP_TOKEN)"
 ADMIN_USER="$(env_get DEMO_ADMIN_USER)"; ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASSWORD="$(env_get DEMO_ADMIN_PASSWORD)"
+DEMO_PASSWORD="$(env_get DEMO_USER_PASSWORD)"
 SITE_NAME="$(env_get DEMO_SITE_NAME)"; SITE_NAME="${SITE_NAME:-rusteck demo}"
 
 [ -n "$SETUP_TOKEN" ] || die "SETUP_TOKEN is empty in .env"
 [ ${#ADMIN_PASSWORD} -ge 8 ] || die "DEMO_ADMIN_PASSWORD must be at least 8 characters"
 [ "$ADMIN_PASSWORD" != "$ADMIN_USER" ] || die "DEMO_ADMIN_PASSWORD must differ from DEMO_ADMIN_USER"
+[ ${#DEMO_PASSWORD} -ge 8 ] || die "DEMO_USER_PASSWORD must be at least 8 characters"
+[ "$DEMO_PASSWORD" != "demo" ] && [ "$DEMO_PASSWORD" != "$ADMIN_PASSWORD" ] \
+  || die "DEMO_USER_PASSWORD must differ from demo and from DEMO_ADMIN_PASSWORD"
 # Written into DEMO_ACCOUNTS (comma-separated, Compose-interpolated) and into JSON below.
-case "$ADMIN_PASSWORD$ADMIN_USER" in
-  *[,\$\"\\\'\`[:space:]]*) die "DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD may not contain , \$ quotes backslashes or spaces" ;;
+case "$ADMIN_PASSWORD$ADMIN_USER$DEMO_PASSWORD" in
+  *[,\$\"\\\'\`[:space:]]*) die "DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD / DEMO_USER_PASSWORD may not contain , \$ quotes backslashes or spaces" ;;
 esac
 [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,}$ ]] || die "DEMO_ADMIN_USER: at least 3 letters, digits, _ . or -"
 
@@ -80,12 +84,12 @@ case "$options" in
 esac
 
 log "finishing first-run setup as $ADMIN_USER"
-body="{\"token\":$(json_str "$SETUP_TOKEN"),\"site_name\":$(json_str "$SITE_NAME"),\"username\":$(json_str "$ADMIN_USER"),\"nickname\":\"Demo Admin\",\"password\":$(json_str "$ADMIN_PASSWORD"),\"email\":null,\"keep_demo\":true}"
+body="{\"token\":$(json_str "$SETUP_TOKEN"),\"site_name\":$(json_str "$SITE_NAME"),\"username\":$(json_str "$ADMIN_USER"),\"nickname\":\"Demo Admin\",\"password\":$(json_str "$ADMIN_PASSWORD"),\"email\":null,\"keep_demo\":true,\"demo_password\":$(json_str "$DEMO_PASSWORD")}"
 api -X POST --data-binary @- http://127.0.0.1:8080/api/setup <<<"$body" >/dev/null \
   || die "POST /api/setup failed (wrong SETUP_TOKEN, or the password was rejected: see compose logs admin)"
 
 log "checking the published accounts"
-for account in "$ADMIN_USER:$ADMIN_PASSWORD" "demo:123456"; do
+for account in "$ADMIN_USER:$ADMIN_PASSWORD" "demo:$DEMO_PASSWORD"; do
   user="${account%%:*}"; pass="${account#*:}"
   answer="$(api -X POST --data-binary @- http://127.0.0.1:8080/api/auth/login \
     <<<"{\"username\":$(json_str "$user"),\"password\":$(json_str "$pass")}")" || die "login as $user failed"
