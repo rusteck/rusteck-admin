@@ -6,6 +6,23 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- CI: an Audit workflow (pushes, pull requests and weekly) runs `cargo deny check` against `server/deny.toml`, which covers RustSec advisories, a permissive-only license allow-list, crates.io-only sources and duplicate versions as warnings. It also runs `pnpm audit --prod --audit-level high`, which fails on high or critical advisories in shipped front-end dependencies; the full audit, dev tooling included, is printed without failing
+- Integration tests for chunked uploads (pieces out of order, repeated or missing, size limits, other users' uploads, path traversal in ids and names), configuration bundles, System Settings (every bound and what each setting does), positions (including tenants), "Forgot password?" (unknown addresses get the same answer, per-address rate limit) and role switching
+- `server/.env.example` lists the AI variables (`ANTHROPIC_*`, `OPENAI_*`, `AI_MODEL`, `AI_PROVIDER`), `DATABASE_URL_<ALIAS>`, `DATABASE_FILE` and `DEMO_ACCOUNTS`
+
+### Changed
+
+- utoipa 5 → 6, utoipa-axum 0.2 → 0.3 and utoipa-swagger-ui 9 → 10. The OpenAPI document keeps the same paths and schemas; empty response descriptions are no longer emitted
+
+### Fixed
+
+- Building the server pulled in zip 3.0.0 (through utoipa-swagger-ui 9), which has six RustSec advisories; it now uses zip 9. The unmaintained `paste` crate is gone too
+- Importing a configuration bundle that carries System Settings (`system.config`) saved them without applying them until the next restart and without telling other instances. It also accepted values the settings page refuses. Import now validates them and applies them at once
+- Creating or renaming a position with a code another tenant already uses answered 500; it now answers 409. Position codes are unique across the installation, like role codes
+- README, CONTRIBUTING and the docs: the CI check commands left out `pnpm check:dist`, the permission pipeline left out the demo guard, the configuration table had no `ANTHROPIC_BASE_URL`, the benchmark example used `size=` instead of `page_size=`, and the directory guides left out `render.yaml`
+
 ## [0.1.4] — 2026-12-21
 
 ### Added
