@@ -95,3 +95,49 @@ async fn users_export_and_import() {
     assert_eq!(status, StatusCode::OK);
     assert!(!excel::read_rows(&bytes).unwrap().is_empty());
 }
+
+/// `%`, `_` and the escape character `!` in a search match only themselves.
+#[tokio::test]
+async fn keyword_wildcards_match_literally() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    for (username, nickname) in [
+        ("like1", "50% off"),
+        ("like2", "500 off"),
+        ("like3", "a_b"),
+        ("like4", "axb"),
+        ("like5", "wow!"),
+        ("like6", r"back\slash"),
+    ] {
+        let body = json!({"username": username, "password": "123456", "nickname": nickname});
+        let (status, res) = call(&app, Method::POST, "/api/users", Some(&admin), Some(body)).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
+    }
+    let found = |keyword: &'static str| {
+        let app = app.clone();
+        let admin = admin.clone();
+        async move {
+            let uri = format!("/api/users?page_size=100&keyword={}", urlencode(keyword));
+            let (_, res) = call(&app, Method::GET, &uri, Some(&admin), None).await;
+            let mut names: Vec<String> = res["data"]["list"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|u| u["username"].as_str().unwrap().to_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    };
+    assert_eq!(found("50%").await, ["like1"]);
+    assert_eq!(found("%").await, ["like1"]);
+    assert_eq!(found("a_b").await, ["like3"]);
+    assert_eq!(found("_").await, ["like3"]);
+    assert_eq!(found("!").await, ["like5"]);
+    assert_eq!(found(r"\").await, ["like6"]);
+    assert_eq!(found("like").await.len(), 6, "plain words still match anywhere");
+}
+
+fn urlencode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}

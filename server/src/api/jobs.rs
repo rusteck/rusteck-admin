@@ -69,7 +69,9 @@ impl From<job::Model> for JobVo {
 async fn list_jobs(State(state): State<AppState>, Query(q): Query<PageQuery>) -> ApiResult<Vec<JobVo>> {
     let mut query = job::Entity::find().order_by_asc(job::Column::Id);
     if let Some(kw) = q.keyword() {
-        query = query.filter(Condition::any().add(job::Column::Name.like(&kw)).add(job::Column::Handler.like(&kw)));
+        query = query.filter(
+            Condition::any().add(job::Column::Name.like(kw.clone())).add(job::Column::Handler.like(kw.clone())),
+        );
     }
     ok(query.all(&state.db).await?.into_iter().map(JobVo::from).collect())
 }

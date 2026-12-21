@@ -64,8 +64,11 @@ async fn list_error_logs(
     let (page, page_size) = paging.bounds();
     let mut query = error_log::Entity::find().order_by_desc(error_log::Column::Id);
     if let Some(k) = paging.keyword() {
-        query = query
-            .filter(Condition::any().add(error_log::Column::Message.like(&k)).add(error_log::Column::Path.like(&k)));
+        query = query.filter(
+            Condition::any()
+                .add(error_log::Column::Message.like(k.clone()))
+                .add(error_log::Column::Path.like(k.clone())),
+        );
     }
     match q.status.as_deref() {
         Some("open") => query = query.filter(error_log::Column::Resolved.eq(false)),

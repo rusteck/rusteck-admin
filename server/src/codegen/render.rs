@@ -392,7 +392,7 @@ pub fn render_with(spec: &Spec, t: &Templates) -> Vec<GeneratedFile> {
         String::new()
     } else {
         let conds: String =
-            searchable.iter().map(|f| format!(".add(Column::{}.like(&kw))", pascal_field(&f.name))).collect();
+            searchable.iter().map(|f| format!(".add(Column::{}.like(kw.clone()))", pascal_field(&f.name))).collect();
         format!(
             "    if let Some(kw) = q.keyword() {{\n        query = query.filter(Condition::any(){conds});\n    }}\n"
         )

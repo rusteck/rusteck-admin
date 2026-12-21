@@ -72,7 +72,9 @@ async fn list_apis(State(state): State<AppState>, Query(q): Query<ApiQuery>) -> 
     let (page, page_size) = page_query.bounds();
     let mut query = api::Entity::find().order_by_asc(api::Column::ApiGroup).order_by_asc(api::Column::Path);
     if let Some(kw) = page_query.keyword() {
-        query = query.filter(Condition::any().add(api::Column::Path.like(&kw)).add(api::Column::Description.like(&kw)));
+        query = query.filter(
+            Condition::any().add(api::Column::Path.like(kw.clone())).add(api::Column::Description.like(kw.clone())),
+        );
     }
     if let Some(m) = q.method.filter(|m| !m.is_empty()) {
         query = query.filter(api::Column::Method.eq(m.to_uppercase()));

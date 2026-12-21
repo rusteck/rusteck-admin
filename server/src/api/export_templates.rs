@@ -152,9 +152,9 @@ async fn list_templates(State(state): State<AppState>, Query(q): Query<PageQuery
     if let Some(k) = q.keyword() {
         query = query.filter(
             sea_orm::Condition::any()
-                .add(export_template::Column::Name.like(&k))
-                .add(export_template::Column::Key.like(&k))
-                .add(export_template::Column::TableName.like(&k)),
+                .add(export_template::Column::Name.like(k.clone()))
+                .add(export_template::Column::Key.like(k.clone()))
+                .add(export_template::Column::TableName.like(k.clone())),
         );
     }
     let paginator = query.paginate(&state.db, page_size);
