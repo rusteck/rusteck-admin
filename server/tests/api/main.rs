@@ -15,6 +15,7 @@ mod jobs;
 mod logs;
 mod permissions;
 mod plugins;
+mod positions;
 mod privileges;
 mod queue;
 mod system;
