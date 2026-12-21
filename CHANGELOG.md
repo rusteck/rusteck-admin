@@ -6,6 +6,14 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Page tabs can be reordered by dragging (all tab styles and layout modes): the mouse needs 6 px of travel before a drag starts, so clicking still switches tabs and the close button and middle click still close them; touch starts a drag after a 200 ms hold, so swiping still scrolls the bar; with the keyboard, Space picks up the focused tab, the left and right arrow keys move it, Space drops it and Escape cancels (announced to screen readers in both languages). The bar scrolls by itself when a tab is dragged to its edge, and the new order is kept for the browser tab's session like the tabs themselves. Uses `@dnd-kit/core` + `@dnd-kit/sortable` (+16 kB gzip)
+
+### Changed
+
+- A page tab shows its title as a tooltip only when the label is cut off; it used to repeat the visible title on every hover
+
 ### Fixed
 
 - Web: collapsing the sidebar left each menu label squeezed into the icon column, wrapped one character per line (权限管理 stacked as 权/管), and the logo text clipped beside the mark. The collapsed sidebar now shows centred icons only, with the title in a tooltip; groups open their pages in a flyout on hover or click (nested groups as submenus) and stay highlighted while one of their pages is open; the logo shows only its mark. Labels stay on one line and fade while the width animates instead of reflowing. The mix-mode rail wraps English titles between words instead of mid-word and opens a flyout when collapsed. The collapsed state now really survives a reload (it was saved in a cookie that nothing read). On phones the sidebar is a full drawer that closes once a page is chosen. Menus with no known icon show their first letter instead of an empty circle, and the seeded Departments / Positions icons (`Network`, `Briefcase`) are now in the icon set

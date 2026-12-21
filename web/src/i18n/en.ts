@@ -670,6 +670,11 @@ export const en = {
       closeOthers: 'Close others',
       closeRight: 'Close to the right',
       closeAll: 'Close all',
+      dragHint: 'Press Space to pick up the tab, the left and right arrow keys to move it, Space again to drop it, Escape to cancel.',
+      dragStart: 'Picked up tab {title}',
+      dragOver: 'Tab {title} moved to the place of {target}',
+      dragEnd: 'Dropped tab {title}',
+      dragCancel: 'Moving tab {title} cancelled',
     },
   },
   settings: {
