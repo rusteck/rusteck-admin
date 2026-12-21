@@ -9,6 +9,11 @@ export function menuLink(node: MenuNode) {
   return isExternal(node) ? <a href={node.link!} target="_blank" rel="noreferrer" /> : <Link to={menuHref(node)} />
 }
 
+/** Whether `pathname` is one of the pages below `node`, at any depth (or a sub-route of one). */
+export function holdsPath(node: MenuNode, pathname: string): boolean {
+  return visible(node.children).some((c) => (!!c.path && (pathname === c.path || pathname.startsWith(`${c.path}/`))) || holdsPath(c, pathname))
+}
+
 /** Root menu holding `pathname`, if any. */
 export function activeRoot(roots: MenuNode[], pathname: string) {
   return roots.find((r) => flattenMenus([r]).some((m) => m.path === pathname || (!!m.path && m.path !== '/' && isPage(m) && pathname.startsWith(`${m.path}/`))))

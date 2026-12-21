@@ -14,7 +14,7 @@ import { fmt, useT } from '@/i18n'
 import { api } from '@/lib/api'
 import { errorMessage, useMe } from '@/lib/queries'
 import { useAuth } from '@/stores/auth'
-import { useTabs } from '@/stores/tabs'
+import { clearTabs } from '@/stores/tabs'
 
 export default function ProfilePage() {
   const t = useT()
@@ -53,7 +53,7 @@ export default function ProfilePage() {
       // The server ended every session, this one included.
       toast.success(t.auth.passwordChangedRelogin)
       useAuth.getState().logout()
-      useTabs.setState({ tabs: [] })
+      clearTabs()
       queryClient.clear()
       navigate('/login', { replace: true })
     },
