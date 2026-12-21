@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Check, Languages, LogOut, Maximize, Minimize, Moon, Sun, UserRound, UsersRound } from 'lucide-react'
+import { Check, Languages, Lock, LogOut, Maximize, Minimize, Moon, Sun, UserRound, UsersRound } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -7,7 +7,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbS
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
+  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
@@ -16,9 +16,12 @@ import { fmt, LOCALES, type Locale, menuTitle, useLocale, useT } from '@/i18n'
 import { errorMessage, useMe, useMyMenus } from '@/lib/queries'
 import { toast } from 'sonner'
 import { api } from '@/lib/api'
+import { useAppActions, useSignOut } from '@/lib/app-actions'
+import { shortcutLabel } from '@/lib/shortcuts'
 import { useTheme } from '@/lib/theme'
+import { centerOf } from '@/lib/theme-transition'
 import type { MenuNode } from '@/lib/types'
-import { useAuth } from '@/stores/auth'
+import { useLock } from '@/stores/lock'
 import { useSettings } from '@/stores/settings'
 import { clearTabs } from '@/stores/tabs'
 import { CommandSearch } from './command-search'
@@ -105,10 +108,31 @@ function LocaleMenu() {
 
 function ThemeToggle() {
   const t = useT()
-  const { resolvedTheme, setTheme } = useTheme()
+  const { resolvedTheme } = useTheme()
+  const { toggleTheme } = useAppActions()
+  const label = `${t.layout.toggleTheme} (${shortcutLabel('theme')})`
   return (
-    <Button variant="ghost" size="icon" title={t.layout.toggleTheme} aria-label={t.layout.toggleTheme} onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
+    <Button
+      variant="ghost"
+      size="icon"
+      data-theme-toggle
+      title={label}
+      aria-label={t.layout.toggleTheme}
+      // The new theme grows from the click (from the button's centre when pressed with the keyboard).
+      onClick={(e) => toggleTheme(...(e.detail ? [e.clientX, e.clientY] as const : centerOf(e.currentTarget)))}
+    >
       {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
+    </Button>
+  )
+}
+
+function LockButton() {
+  const t = useT()
+  const lock = useLock((s) => s.lock)
+  const label = `${t.layout.lockScreen} (${shortcutLabel('lock')})`
+  return (
+    <Button variant="ghost" size="icon" className="hidden sm:inline-flex" title={label} aria-label={t.layout.lockScreen} onClick={lock}>
+      <Lock />
     </Button>
   )
 }
@@ -116,7 +140,8 @@ function ThemeToggle() {
 function UserMenu() {
   const t = useT()
   const { data: me } = useMe()
-  const logout = useAuth((s) => s.logout)
+  const signOut = useSignOut()
+  const lock = useLock((s) => s.lock)
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const name = me?.nickname || me?.username || ''
@@ -171,17 +196,11 @@ function UserMenu() {
         <DropdownMenuItem onClick={() => navigate('/profile')}>
           <UserRound /> {t.auth.profile}
         </DropdownMenuItem>
-        <DropdownMenuItem
-          variant="destructive"
-          onClick={async () => {
-            // End this token on the server too; sign out locally even if that fails.
-            await api.post('/auth/logout').catch(() => {})
-            logout()
-            clearTabs()
-            queryClient.clear()
-            navigate('/login', { replace: true })
-          }}
-        >
+        <DropdownMenuItem onClick={lock}>
+          <Lock /> {t.layout.lockScreen}
+          <DropdownMenuShortcut>{shortcutLabel('lock')}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={() => void signOut()}>
           <LogOut /> {t.auth.logout}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -211,6 +230,7 @@ export function Header() {
         <NotificationBell />
         <LocaleMenu />
         <ThemeToggle />
+        <LockButton />
         <SettingsSheet />
         <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-5" />
         <UserMenu />

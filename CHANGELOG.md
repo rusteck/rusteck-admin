@@ -6,6 +6,25 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Web: screen lock from the header lock button, the user menu, the command palette or Alt+L (⌥L on a Mac). The app stays mounted under a blurred overlay showing the user's avatar, name and the time, so open pages keep their state; it stays locked across reloads and in the site's other browser tabs. The password is checked by signing in again (`POST /auth/login`), so the server's login limits, captcha and login log apply to unlock attempts; the session continues on the new token and the old one is revoked. Five wrong passwords, a server lockout or a disabled account sign out. Optional idle lock after 5–60 minutes without input in any of the site's browser tabs (Interface settings → General; off by default)
+- Web: the ⌘K / Ctrl K palette lists recently visited pages before you type and offers actions: light/dark, language, layout mode, refresh this page, maximize content, interface settings, keyboard shortcuts, lock and sign out, each with its shortcut in this platform's keys. `?` opens a list of every shortcut (new: Alt+R refresh this page, Alt+M maximize or restore, Alt+T light/dark)
+- Web: switching light/dark grows the new theme as a circle from the click (View Transitions API); browsers without it, and users who prefer reduced motion, switch at once
+- Web: Interface settings add a tab limit (opening one more closes the oldest unpinned tab), keeping tabs in localStorage so new browser tabs and windows open with them (tabs and recent pages saved in a browser are emptied when another user signs in there), and a fixed 1200 px content width
+- Web: "Import" in Interface settings applies pasted settings JSON (unknown or invalid entries are ignored); users who may edit parameters can "Save as site defaults", stored as the public parameter `ui.defaults`, which browsers that have not changed their own settings follow and Reset returns to
+- Web: a notice with a Reload button when a new build has been deployed (the served `index.html` loads another entry script), checked every 5 minutes and when the browser tab comes back into view
+
+### Changed
+
+- Web: phones no longer show the page tab bar (the menu drawer and breadcrumb navigate there)
+- Web: the main bundle went from 997 kB (322 kB gzip) to 257 kB (78 kB gzip), with no chunk over 500 kB: React, React Router, Base UI and TanStack Query load as separate chunks that stay cached across deployments of app changes, and the sign-in, setup, forgot-password, form and notification screens, the command palette, the lock screen and the shortcut list load when first needed
+- Web: picking a theme preset no longer resets the watermark, color filters, tab limit and storage, or the idle lock
+
+### Fixed
+
+- Web: a request still in flight with a token that had since been replaced signed the new session out when it came back 401
+
 ## [0.1.4] — 2026-12-21
 
 ### Added

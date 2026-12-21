@@ -193,3 +193,11 @@ html.grayscale-mode.color-weak-mode { filter: grayscale(1) invert(0.8); }
         animation: none;
     }
 }
+
+/* Light/dark switch (src/lib/theme-transition.ts): the new theme grows as a circle over the old
+   one, so neither snapshot should cross-fade or blend. */
+:root[data-theme-transition]::view-transition-old(root),
+:root[data-theme-transition]::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
