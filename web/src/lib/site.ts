@@ -6,7 +6,7 @@ import { api } from '@/lib/api'
 export function useSite() {
   const { data } = useQuery({ queryKey: ['site'], queryFn: () => api.get<Record<string, string>>('/site'), staleTime: 60_000 })
   const name = data?.['site.name'] || 'rusteck'
-  return { name, footer: data?.['site.footer'] || '', params: data ?? {} }
+  return { name, footer: data?.['site.footer'] || '', params: data ?? {}, loaded: data !== undefined }
 }
 
 /** Browser tab title: `{page} - {site}`, or `{site} admin` without a page. */

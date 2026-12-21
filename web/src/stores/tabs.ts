@@ -1,5 +1,6 @@
 import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
+import { useSettings } from '@/stores/settings'
 
 export interface PageTab {
   path: string
@@ -46,8 +47,24 @@ export function pinTab(tabs: PageTab[], path: string, pinned: boolean): PageTab[
   return [...rest.slice(0, at), { ...tab, pinned }, ...rest.slice(at)]
 }
 
+/**
+ * `tabs` cut down to at most `max` (0: no limit) by closing the leftmost unpinned tabs other than
+ * `keep` (the one just opened). Pinned tabs never close, so they can leave more than `max` open.
+ */
+export function capTabs(tabs: PageTab[], max: number, keep: string): PageTab[] {
+  if (!max || tabs.length <= max) return tabs
+  let extra = tabs.length - max
+  return tabs.filter((t) => {
+    if (extra <= 0 || t.pinned || t.path === keep) return true
+    extra--
+    return false
+  })
+}
+
 interface TabsState {
   tabs: PageTab[]
+  /** Id of the user the tabs belong to: another user signing in on this browser starts empty. */
+  owner?: number
   /** Bumped to remount a page ("Refresh" on its tab). */
   refreshKeys: Record<string, number>
   /** Titles pages set themselves (useTabTitle) by path, shown instead of the menu title. */
@@ -64,6 +81,25 @@ interface TabsState {
   pin: (path: string, pinned: boolean) => void
   /** Title shown for a tab instead of its menu title; `undefined` goes back to the menu title. */
   setTitle: (path: string, title: string | undefined) => void
+  /** Starts the tab bar of user `id`, emptying it if it was someone else's. */
+  claim: (id: number) => void
+}
+
+const KEY = 'rusteck-tabs'
+
+/**
+ * sessionStorage (this browser tab only) or, with the persistTabs setting, localStorage (every
+ * tab and window, and after the browser restarts). Read on every access, so a change of the
+ * setting applies to the next save (see moveTabsStorage). The settings store loads synchronously
+ * from localStorage first, so the first read already goes to the right storage.
+ */
+const tabsStorage: StateStorage = {
+  getItem: (name) => (useSettings.getState().persistTabs ? localStorage : sessionStorage).getItem(name),
+  setItem: (name, value) => (useSettings.getState().persistTabs ? localStorage : sessionStorage).setItem(name, value),
+  removeItem: (name) => {
+    sessionStorage.removeItem(name)
+    localStorage.removeItem(name)
+  },
 }
 
 export const useTabs = create<TabsState>()(
@@ -75,7 +111,12 @@ export const useTabs = create<TabsState>()(
       open: (tab) =>
         set((s) => {
           const i = s.tabs.findIndex((t) => t.path === tab.path)
-          if (i === -1) return { tabs: [...s.tabs, tab] }
+          if (i === -1) {
+            const tabs = capTabs([...s.tabs, tab], useSettings.getState().maxTabs, tab.path)
+            const open = new Set(tabs.map((t) => t.path))
+            const titles = Object.fromEntries(Object.entries(s.titles).filter(([p]) => open.has(p)))
+            return { tabs, titles }
+          }
           if (s.tabs[i].title === tab.title && s.tabs[i].search === tab.search) return s
           const tabs = [...s.tabs]
           // Keep what the tab carries beyond the menu (pinned).
@@ -113,16 +154,23 @@ export const useTabs = create<TabsState>()(
           else delete titles[path]
           return { titles }
         }),
+      claim: (id) =>
+        set((s) => (s.owner === id ? s : { owner: id, ...(s.owner === undefined ? {} : { tabs: [], titles: {} }) })),
       refresh: (path) => set((s) => ({ refreshKeys: { ...s.refreshKeys, [path]: (s.refreshKeys[path] ?? 0) + 1 } })),
     }),
     {
-      name: 'rusteck-tabs',
-      storage: createJSONStorage(() => sessionStorage),
-      partialize: (s) => ({ tabs: s.tabs, titles: s.titles }),
+      name: KEY,
+      storage: createJSONStorage(() => tabsStorage),
+      partialize: (s) => ({ tabs: s.tabs, titles: s.titles, owner: s.owner }),
       // Saved before pinning existed, or edited by hand: pinned tabs still come first.
       merge: (saved, current) => {
-        const { tabs, titles } = (saved ?? {}) as Partial<Pick<TabsState, 'tabs' | 'titles'>>
-        return { ...current, tabs: Array.isArray(tabs) ? pinnedFirst(tabs) : current.tabs, titles: titles ?? current.titles }
+        const { tabs, titles, owner } = (saved ?? {}) as Partial<Pick<TabsState, 'tabs' | 'titles' | 'owner'>>
+        return {
+          ...current,
+          tabs: Array.isArray(tabs) ? pinnedFirst(tabs) : current.tabs,
+          titles: titles ?? current.titles,
+          owner: typeof owner === 'number' ? owner : current.owner,
+        }
       },
     },
   ),
@@ -130,3 +178,11 @@ export const useTabs = create<TabsState>()(
 
 /** Empty tab bar, e.g. after signing out or switching roles. */
 export const clearTabs = () => useTabs.setState({ tabs: [], titles: {} })
+
+/** After the persistTabs setting changed: the tabs move to the storage it now names. */
+export function moveTabsStorage() {
+  const other = useSettings.getState().persistTabs ? sessionStorage : localStorage
+  other.removeItem(KEY)
+  // Any change saves the whole state, to the storage the setting now names.
+  useTabs.setState({})
+}

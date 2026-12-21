@@ -8,3 +8,8 @@ export function isApple(nav: Pick<Navigator, 'platform' | 'userAgent'> & { userA
 export function modKey(key: string, apple = isApple()): string {
   return apple ? `⌘${key}` : `Ctrl ${key}`
 }
+
+/** Label of an Alt shortcut for this platform: `⌥L` on Apple devices, `Alt L` elsewhere. */
+export function altKey(key: string, apple = isApple()): string {
+  return apple ? `⌥${key}` : `Alt ${key}`
+}
