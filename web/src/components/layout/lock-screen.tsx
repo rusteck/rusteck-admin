@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { ArrowRight, Lock, LogOut, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
@@ -6,7 +6,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { fmt, getT, useLocale, useT } from '@/i18n'
-import { api, ApiError } from '@/lib/api'
+import { ApiError } from '@/lib/api'
 import { useSignOut } from '@/lib/app-actions'
 import { errorMessage, useMe } from '@/lib/queries'
 import { unlockSession } from '@/lib/unlock'
@@ -39,16 +39,14 @@ function Clock() {
 
 /**
  * Covers the app while the screen is locked (see stores/lock.ts). The app stays mounted under it,
- * blurred and inert, so open pages keep their state. The password is checked by signing in again
- * (lib/unlock.ts); too many wrong ones sign out.
+ * blurred and inert, so open pages keep their state. The password is checked by the server
+ * without signing in again (lib/unlock.ts); too many wrong ones sign out.
  */
 export default function LockScreen() {
   const t = useT()
   const { data: me } = useMe()
   const signOut = useSignOut()
   const [password, setPassword] = useState('')
-  const [answer, setAnswer] = useState('')
-  const [needCaptcha, setNeedCaptcha] = useState(false)
   const [error, setError] = useState('')
   const name = me?.nickname || me?.username || ''
   // The app under the overlay is inert, but its window-level shortcuts (⌘B, ⌘K, Alt+…) are not:
@@ -60,38 +58,17 @@ export default function LockScreen() {
     window.addEventListener('keydown', swallow, { capture: true })
     return () => window.removeEventListener('keydown', swallow, { capture: true })
   }, [])
-  const captcha = useQuery({
-    queryKey: ['captcha', 'lock'],
-    queryFn: () => api.get<{ id: string; image: string }>('/auth/captcha'),
-    enabled: needCaptcha,
-    gcTime: 0,
-    staleTime: Infinity,
-  })
   const leave = (message: string) => {
     toast.error(message)
     void signOut()
   }
   const unlock = useMutation({
-    mutationFn: () =>
-      unlockSession({
-        username: me!.username,
-        password,
-        ...(needCaptcha && captcha.data ? { captcha_id: captcha.data.id, captcha: answer } : {}),
-      }),
+    mutationFn: () => unlockSession(password),
     onSuccess: () => useLock.getState().unlock(),
     onError: (e) => {
       setPassword('')
-      // A captcha is single use: any failed attempt needs a fresh one.
-      if (needCaptcha) {
-        setAnswer('')
-        void captcha.refetch()
-      }
       if (!(e instanceof ApiError)) return setError(errorMessage(e))
-      if (e.status === 428) {
-        setNeedCaptcha(true)
-        return setError(errorMessage(e))
-      }
-      // Locked out by the server, account disabled, or the session is gone: sign in again.
+      // Too many wrong passwords for the server, account disabled, or the session is gone: sign in again.
       if (e.status === 429 || e.status === 403 || e.status === 401) return leave(errorMessage(e))
       if (e.status === 400) {
         const left = useLock.getState().fail()
@@ -148,29 +125,6 @@ export default function LockScreen() {
               {unlock.isPending ? <RotateCw className="animate-spin" /> : <ArrowRight />}
             </Button>
           </div>
-          {needCaptcha && (
-            <div className="flex gap-2">
-              <Input
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value)}
-                aria-label={t.auth.captcha}
-                placeholder={t.auth.captchaPlaceholder}
-                autoComplete="off"
-                required
-                className="flex-1 bg-background"
-              />
-              <button
-                type="button"
-                onClick={() => void captcha.refetch()}
-                title={t.auth.refreshCaptcha}
-                aria-label={t.auth.refreshCaptcha}
-                className="relative h-9 w-28 shrink-0 overflow-hidden rounded-md border bg-white"
-              >
-                {captcha.data && <img src={captcha.data.image} alt={t.auth.captcha} className="size-full object-cover" />}
-                {captcha.isFetching && <RotateCw className="absolute inset-0 m-auto size-4 animate-spin text-muted-foreground" />}
-              </button>
-            </div>
-          )}
           <p id="lock-error" role="alert" className="min-h-5 text-center text-sm text-destructive">{error}</p>
         </form>
         <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => void signOut()} title={t.lock.signOutHint}>

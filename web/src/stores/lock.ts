@@ -45,9 +45,9 @@ useAuth.subscribe((s) => {
   if (!s.token && useLock.getState().locked) useLock.getState().unlock()
 })
 
-// Locking or unlocking in one browser tab applies to the others. Unlocking also replaces (and
-// revokes) the session token, so the other tabs take the new token too, or their next request
-// would fail with the old one and sign them out.
+// Locking or unlocking in one browser tab applies to the others. Unlocking keeps the token; a new
+// one (signing in again in another tab) is picked up too, or the next request here would fail with
+// the old one and sign this tab out.
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
     if (e.key === KEY) void useLock.persist.rehydrate()

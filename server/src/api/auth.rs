@@ -25,6 +25,7 @@ pub fn session_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(me))
         .routes(routes!(switch_role))
         .routes(routes!(logout))
+        .routes(routes!(unlock))
         .routes(routes!(my_menus))
         .routes(routes!(change_password))
         .routes(routes!(update_profile))
@@ -367,6 +368,46 @@ async fn my_menus(State(state): State<AppState>, current: CurrentUser) -> ApiRes
         }
     }
     ok(build_tree(all.into_iter().filter(|m| visible.contains(&m.id)).collect()))
+}
+
+#[derive(Deserialize, ToSchema)]
+pub struct UnlockReq {
+    pub password: String,
+}
+
+/// Wrong passwords one user may enter on the lock screen within the lockout window before
+/// [`unlock`] refuses even the right one (429); the web app signs out well before that.
+pub const UNLOCK_MAX_FAILURES: u64 = 10;
+
+/// Unlock the screen: checks the signed-in user's password and keeps the current token.
+///
+/// Not a sign-in: no login log entry, the username's login failures and captcha are left alone,
+/// and with single sign-in other sessions live on. Wrong passwords answer 400 and are limited per
+/// user ([`UNLOCK_MAX_FAILURES`] within the lockout window, then 429).
+#[utoipa::path(post, path = "/auth/unlock", tag = "auth", security(("bearer" = [])), request_body = UnlockReq,
+    responses((status = 204, description = "password correct")))]
+async fn unlock(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(req): Json<UnlockReq>,
+) -> Result<axum::http::StatusCode, AppError> {
+    // The lock screen belongs to a browser session; an API token has no screen to unlock.
+    if current.via_api_token() {
+        return Err(AppError::Forbidden("API tokens cannot unlock a session".into()));
+    }
+    // Counted before the check, like login failures, so concurrent guesses can't share one count.
+    let key = format!("unlock-fails:{}", current.id);
+    let failures = state.kv.incr(&key, state.security().lockout).await?.saturating_sub(1);
+    if failures >= UNLOCK_MAX_FAILURES {
+        state.kv.decr(&key).await?;
+        return Err(AppError::TooManyRequests("too many wrong passwords; sign in again".into()));
+    }
+    let u = user::Entity::find_by_id(current.id).one(&state.db).await?.ok_or(AppError::Unauthorized)?;
+    if !verify_password(&req.password, &u.password).await {
+        return Err(AppError::bad_request("wrong password"));
+    }
+    state.kv.delete(&key).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, ToSchema)]

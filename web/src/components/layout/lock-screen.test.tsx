@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
-import { unlockSession } from '@/lib/unlock'
 import { useAuth } from '@/stores/auth'
 import { MAX_UNLOCK_FAILURES, useLock } from '@/stores/lock'
 import { renderWithApp } from '@/test/render'
@@ -12,25 +11,26 @@ import LockScreen from './lock-screen'
 type Reply = { status: number; code?: number; msg?: string; data?: unknown }
 const ME = { id: 1, username: 'admin', nickname: 'Admin', avatar: null, roles: [], active_role_id: null, permissions: [], is_admin: true }
 
-/** A server whose login answers come from `logins` in turn; records every call with its token. */
-function server(logins: Reply[]) {
+/** A server whose unlock answers come from `unlocks` in turn; records every call with its token. */
+function server(unlocks: Reply[]) {
   const calls: { method: string; url: string; auth: string | null; body: unknown }[] = []
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
     const auth = new Headers(init?.headers).get('Authorization')
     calls.push({ method, url, auth, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
-    const json = (r: Reply) => new Response(JSON.stringify({ code: r.code ?? (r.status === 200 ? 0 : r.status), msg: r.msg ?? 'x', data: r.data }), { status: r.status })
+    const json = (r: Reply) =>
+      r.status === 204
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify({ code: r.code ?? (r.status === 200 ? 0 : r.status), msg: r.msg ?? 'x', data: r.data }), { status: r.status })
     if (url === '/api/auth/me') return json({ status: 200, data: ME })
-    if (url === '/api/auth/login') return json(logins.shift() ?? { status: 500 })
-    if (url === '/api/auth/logout') return json({ status: 200 })
-    if (url === '/api/auth/captcha') return json({ status: 200, data: { id: 'c1', image: 'data:image/png;base64,' } })
+    if (url === '/api/auth/unlock') return json(unlocks.shift() ?? { status: 500 })
     return json({ status: 404 })
   }
   return { fetch, calls }
 }
 
-const wrong: Reply = { status: 400, msg: 'invalid username or password' }
+const wrong: Reply = { status: 400, msg: 'wrong password' }
 
 function renderLock() {
   return renderWithApp(
@@ -60,16 +60,18 @@ afterEach(() => {
 })
 
 describe('LockScreen', () => {
-  it('unlocks with the right password, keeps the session on a new token and revokes the old one', async () => {
-    const api = server([{ status: 200, data: { token: 'new-token', expires_at: 0 } }])
+  it('unlocks with the right password and keeps the session and its token', async () => {
+    const api = server([{ status: 204 }])
     vi.stubGlobal('fetch', api.fetch)
     renderLock()
     expect(await screen.findByText('Admin')).toBeTruthy()
     await enter('secret')
     await waitFor(() => expect(useLock.getState().locked).toBe(false))
-    expect(useAuth.getState().token).toBe('new-token')
-    expect(api.calls.find((c) => c.url === '/api/auth/login')?.body).toEqual({ username: 'admin', password: 'secret' })
-    await waitFor(() => expect(api.calls.find((c) => c.url === '/api/auth/logout')?.auth).toBe('Bearer old-token'))
+    expect(useAuth.getState().token).toBe('old-token')
+    const unlock = api.calls.find((c) => c.url === '/api/auth/unlock')
+    expect(unlock).toMatchObject({ method: 'POST', auth: 'Bearer old-token', body: { password: 'secret' } })
+    // Not a sign-in: no login, no sign-out of the old token.
+    expect(api.calls.some((c) => c.url === '/api/auth/login' || c.url === '/api/auth/logout')).toBe(false)
   })
 
   it('counts wrong passwords and signs out after the last try', async () => {
@@ -91,20 +93,8 @@ describe('LockScreen', () => {
     expect(await screen.findByText('login page')).toBeTruthy()
   })
 
-  it('asks for a captcha when the server wants one', async () => {
-    const api = server([{ status: 428, msg: 'captcha required' }, { status: 200, data: { token: 't2', expires_at: 0 } }])
-    vi.stubGlobal('fetch', api.fetch)
-    renderLock()
-    await enter('secret')
-    const captcha = await screen.findByLabelText('验证码')
-    await userEvent.type(captcha, 'abcd')
-    await enter('secret')
-    await waitFor(() => expect(useLock.getState().locked).toBe(false))
-    expect(api.calls.filter((c) => c.url === '/api/auth/login')[1].body).toMatchObject({ captcha_id: 'c1', captcha: 'abcd' })
-  })
-
-  it('signs out when the server has locked the account', async () => {
-    vi.stubGlobal('fetch', server([{ status: 429, msg: 'too many failed logins' }]).fetch)
+  it('signs out when the server refuses more tries', async () => {
+    vi.stubGlobal('fetch', server([{ status: 429, msg: 'too many wrong passwords; sign in again' }]).fetch)
     renderLock()
     await enter('secret')
     expect(await screen.findByText('login page')).toBeTruthy()
@@ -112,7 +102,7 @@ describe('LockScreen', () => {
 })
 
 describe('other browser tabs', () => {
-  it('follow a lock and take the token another tab unlocked with', async () => {
+  it('follow a lock and take the token another tab signed in with', async () => {
     useLock.setState({ locked: false })
     localStorage.setItem('rusteck-lock', JSON.stringify({ state: { locked: true, failures: 0 }, version: 0 }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'rusteck-lock' }))
@@ -120,19 +110,6 @@ describe('other browser tabs', () => {
     localStorage.setItem('rusteck-auth', JSON.stringify({ state: { token: 'from-other-tab' }, version: 0 }))
     window.dispatchEvent(new StorageEvent('storage', { key: 'rusteck-auth' }))
     await waitFor(() => expect(useAuth.getState().token).toBe('from-other-tab'))
-  })
-})
-
-describe('unlockSession', () => {
-  it('a 401 from revoking the old token does not end the new session', async () => {
-    const fetch = vi.fn(async (input: RequestInfo | URL) =>
-      String(input) === '/api/auth/login'
-        ? new Response(JSON.stringify({ code: 0, data: { token: 'new-token' } }))
-        : new Response(JSON.stringify({ code: 401, msg: 'unauthorized' }), { status: 401 }),
-    )
-    vi.stubGlobal('fetch', fetch)
-    await unlockSession({ username: 'admin', password: 'x' })
-    expect(useAuth.getState().token).toBe('new-token')
   })
 })
 
@@ -145,7 +122,7 @@ describe('api 401', () => {
       return new Response(JSON.stringify({ code: 401, msg: 'unauthorized' }), { status: 401 })
     })
     const pending = api.get('/users').catch(() => {})
-    // The lock screen swaps the token while the old request is still out.
+    // The session gets a new token (signed in again in another tab) while the old request is out.
     useAuth.getState().setToken('new-token')
     release()
     await pending
