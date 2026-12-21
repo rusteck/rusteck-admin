@@ -6,8 +6,13 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.4] — 2026-12-21
+
 ### Added
 
+- Interface settings, grouped into Look / Layout / General tabs and still saved per browser (settings saved by 0.1.3 keep loading): four layout modes — sidebar (default), top menu (groups as dropdowns, menus that don't fit fold into "More"), mixed sidebar (a column of top-level menus beside the chosen group's pages) and top and side (top-level menus in the header, the group's pages in the sidebar); phones keep the full menu in the drawer in every mode
+- Theme presets (default, classic, compact, soft, top bar), corner radius (0–16 px), a dark sidebar on a light page, and "Copy settings", which copies the current settings as JSON to paste into `web/src/stores/settings.ts` as a project's defaults
+- Button-style tabs, a choice of page transition (slide, fade, zoom, none), a watermark (the user's name by default, or custom text; not a security control) and grayscale / color-weak modes. Radius and color filters apply before first paint, so pages don't jump
 - Page tabs can be reordered by dragging (all tab styles and layout modes): the mouse needs 6 px of travel before a drag starts, so clicking still switches tabs and the close button and middle click still close them; touch starts a drag after a 200 ms hold, so swiping still scrolls the bar; with the keyboard, Space picks up the focused tab, the left and right arrow keys move it, Space drops it and Escape cancels (announced to screen readers in both languages). The bar scrolls by itself when a tab is dragged to its edge, and the new order is kept for the browser tab's session like the tabs themselves. Uses `@dnd-kit/core` + `@dnd-kit/sortable` (+16 kB gzip)
 - Page tabs: right-click adds Close to the left, Pin / Unpin, Maximize content and Open in new window. Pinned tabs stay first, show an unpin button instead of close, are skipped by Close others / to the left / to the right / all and by middle click, are saved with the tabs for the browser tab's session, and dragging keeps each tab inside its group (pinned or not). Pins are the user's own in the browser; a menu-level default (`affix`) is not part of this
 - Page tabs: the chevron at the end of the bar opens a searchable list of every open tab (icon, pinned mark, current one ticked) followed by the close actions
@@ -96,7 +101,8 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
-[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/rusteck/rusteck-admin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/rusteck/rusteck-admin/compare/v0.1.0...v0.1.1
