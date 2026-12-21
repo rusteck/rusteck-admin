@@ -124,12 +124,10 @@ async fn a_bad_saved_value_is_ignored_at_startup() {
     let app = rusteck_server::build_app_with(db.clone(), Jwt::new("test-secret", 24), test_settings()).await.unwrap();
     let admin = login(&app, "admin").await;
     let defaults = current(&app, &admin).await;
-    // Saved through the parameter list, which doesn't check the value.
-    let bad = json!({"key": "system.config", "name": "System settings", "public": false, "description": null,
-        "value": json!({"session_hours": 0, "captcha_after_failures": 0, "max_login_failures": 1,
-            "lockout_minutes": 1, "single_login": true, "upload_max_mb": 1}).to_string()});
-    let (status, body) = call(&app, Method::POST, "/api/params", Some(&admin), Some(bad)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    // Written straight to the database (the API checks every way in), e.g. by hand or an old version.
+    let bad = json!({"session_hours": 0, "captcha_after_failures": 0, "max_login_failures": 1,
+        "lockout_minutes": 1, "single_login": true, "upload_max_mb": 1});
+    rusteck_server::api::sysconfig::save(&db, bad.to_string()).await.unwrap();
     let again = rusteck_server::build_app_with(db, Jwt::new("test-secret", 24), test_settings()).await.unwrap();
     assert_eq!(current(&again, &admin).await, defaults, "starts on the environment's values");
 }
@@ -160,4 +158,44 @@ async fn mail_status_and_test_mail() {
     let (code, _) =
         call(&app, Method::POST, "/api/system/mail/test", Some(&admin), Some(json!({"to": "not an address"}))).await;
     assert_eq!(code, StatusCode::BAD_REQUEST, "the mailer's error comes back");
+}
+
+/// The parameter list can't write the settings or the setup flag around their checks.
+#[tokio::test]
+async fn the_parameter_list_cannot_write_server_owned_keys() {
+    let app = app().await;
+    let admin = login(&app, "admin").await;
+    let param = |key: &str, value: &str| json!({"key": key, "name": key, "value": value, "public": false});
+    let bad_settings = json!({"session_hours": 0, "upload_max_mb": 1}).to_string();
+    for (key, value) in [("system.config", bad_settings.as_str()), ("system.initialized", "false")] {
+        let (status, body) = call(&app, Method::POST, "/api/params", Some(&admin), Some(param(key, value))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "create {key}: {body}");
+    }
+
+    // Saved the checked way, it shows in the list but stays out of reach there.
+    let mut cfg = current(&app, &admin).await;
+    cfg["session_hours"] = json!(12);
+    assert_eq!(save(&app, &admin, &cfg).await, StatusCode::OK);
+    let (_, list) = call(&app, Method::GET, "/api/params?page_size=100", Some(&admin), None).await;
+    let id_of = |key: &str| {
+        list["data"]["list"].as_array().unwrap().iter().find(|p| p["key"] == key).map(|p| p["id"].as_i64().unwrap())
+    };
+    let (settings, initialized) = (id_of("system.config").unwrap(), id_of("system.initialized").unwrap());
+    for id in [settings, initialized] {
+        let uri = format!("/api/params/{id}");
+        let (status, _) = call(&app, Method::PUT, &uri, Some(&admin), Some(param("system.config", "{}"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "edit");
+        let (status, _) = call(&app, Method::PUT, &uri, Some(&admin), Some(param("renamed", "x"))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "rename");
+        let (status, _) = call(&app, Method::DELETE, "/api/params", Some(&admin), Some(json!({"ids": [id]}))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "delete");
+    }
+    // Nor can an ordinary parameter be renamed onto one.
+    let (_, made) = call(&app, Method::POST, "/api/params", Some(&admin), Some(param("site.motto", "hi"))).await;
+    let uri = format!("/api/params/{}", made["data"].as_i64().unwrap());
+    let (status, _) = call(&app, Method::PUT, &uri, Some(&admin), Some(param("system.initialized", "false"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(current(&app, &admin).await["session_hours"], 12);
+    let (status, _) = call(&app, Method::GET, "/api/auth/me", Some(&admin), None).await;
+    assert_eq!(status, StatusCode::OK, "still set up");
 }

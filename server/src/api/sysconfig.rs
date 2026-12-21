@@ -89,7 +89,8 @@ pub async fn load(state: &AppState) -> Result<(), sea_orm::DbErr> {
     Ok(())
 }
 
-async fn save(db: &DatabaseConnection, value: String) -> Result<(), sea_orm::DbErr> {
+/// Stores `value` as the `system.config` parameter as is: callers validate it first.
+pub async fn save(db: &DatabaseConnection, value: String) -> Result<(), sea_orm::DbErr> {
     let now = Utc::now();
     match param::Entity::find().filter(param::Column::Key.eq(KEY)).one(db).await? {
         Some(p) => {
