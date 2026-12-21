@@ -140,4 +140,6 @@ export interface ServerInfo {
   memory: { total: number; used: number; swap_total: number; swap_used: number }
   disks: { name: string; mount_point: string; file_system: string; total: number; available: number }[]
   process: { pid: number; version: string; memory: number; cpu_usage: number; uptime_secs: number; database: string }
+  /** Configuration an operator should fix (e.g. CODEGEN_ROOT on a deployed server). */
+  warnings?: string[]
 }

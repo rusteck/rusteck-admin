@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Cpu, HardDrive, MemoryStick, RotateCw, Server } from 'lucide-react'
+import { Cpu, HardDrive, MemoryStick, RotateCw, Server, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { PageHeader } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -115,6 +115,15 @@ export default function ServerPage() {
         <ServerSkeleton />
       ) : (
         <div className="reveal grid gap-6">
+          {!!s.warnings?.length && (
+            <div role="alert" className="flex gap-3 rounded-lg border border-amber-500/50 bg-amber-500/10 p-4 text-sm">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <div className="grid gap-1">
+                <p className="font-medium">{t.server.warnings}</p>
+                {s.warnings.map((w) => <p key={w} className="text-muted-foreground">{w}</p>)}
+              </div>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Kpi icon={Cpu} title={t.server.cpu} value={`${s.cpu.usage.toFixed(1)}%`} usage={s.cpu.usage} hint={`${s.cpu.brand} · ${fmt(t.server.cores, { count: s.cpu.cores })}`} />
             <Kpi icon={MemoryStick} title={t.server.memory} value={`${pct(s.memory.used, s.memory.total).toFixed(1)}%`} usage={pct(s.memory.used, s.memory.total)} hint={fmt(t.server.usedOf, { used: bytes(s.memory.used), total: bytes(s.memory.total) })} />
