@@ -125,7 +125,7 @@ function TenantDialog({ tenant, onClose }: { tenant: Tenant | null; onClose: () 
                   <Input id="tn-admin" autoComplete="off" value={v.admin_username} required onChange={(e) => form.set('admin_username', e.target.value)} />
                 </Field>
                 <Field label={s.adminPassword} htmlFor="tn-pass">
-                  <Input id="tn-pass" type="password" autoComplete="new-password" minLength={6} value={v.admin_password} required
+                  <Input id="tn-pass" type="password" autoComplete="new-password" minLength={8} value={v.admin_password} required
                     onChange={(e) => form.set('admin_password', e.target.value)} />
                 </Field>
               </div>

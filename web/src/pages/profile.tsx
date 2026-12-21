@@ -136,7 +136,7 @@ export default function ProfilePage() {
                 <Input id="old" type="password" autoComplete="current-password" value={pwd.value.old_password} onChange={(e) => pwd.set('old_password', e.target.value)} required />
               </Field>
               <Field label={t.profile.new} htmlFor="new">
-                <Input id="new" type="password" autoComplete="new-password" minLength={6} value={pwd.value.new_password} onChange={(e) => pwd.set('new_password', e.target.value)} required />
+                <Input id="new" type="password" autoComplete="new-password" minLength={8} value={pwd.value.new_password} onChange={(e) => pwd.set('new_password', e.target.value)} required />
               </Field>
               <Field label={t.profile.confirmNew} htmlFor="confirm">
                 <Input id="confirm" type="password" autoComplete="new-password" value={pwd.value.confirm} onChange={(e) => pwd.set('confirm', e.target.value)} required />
