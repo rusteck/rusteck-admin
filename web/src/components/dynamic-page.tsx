@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { fmt, menuTitle, useT } from '@/i18n'
 import { PageSkeleton } from '@/components/page-skeleton'
 import { pageLoader } from '@/lib/pages'
+import { PagePathContext } from '@/lib/tab-title'
 import { flattenMenus, isPage, menuHref, useMe, useMyMenus } from '@/lib/queries'
 
 const cache = new Map<string, LazyExoticComponent<ComponentType>>()
@@ -64,7 +65,9 @@ export function DynamicPage({ path }: { path?: string }) {
   return (
     <Suspense fallback={<PageSkeleton component={menu.component} title={menuTitle(t, menu.title)} />}>
       <div className="reveal">
-        <Page />
+        <PagePathContext value={pathname}>
+          <Page />
+        </PagePathContext>
       </div>
     </Suspense>
   )

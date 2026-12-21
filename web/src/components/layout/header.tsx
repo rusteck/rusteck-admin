@@ -20,7 +20,7 @@ import { useTheme } from '@/lib/theme'
 import type { MenuNode } from '@/lib/types'
 import { useAuth } from '@/stores/auth'
 import { useSettings } from '@/stores/settings'
-import { useTabs } from '@/stores/tabs'
+import { clearTabs } from '@/stores/tabs'
 import { CommandSearch } from './command-search'
 import { NotificationBell } from './notification-bell'
 import { ProgressBar } from './progress-bar'
@@ -130,7 +130,7 @@ function UserMenu() {
       return
     }
     // Menus, permissions and data all depend on the role: start from a clean slate.
-    useTabs.setState({ tabs: [] })
+    clearTabs()
     queryClient.clear()
     navigate('/', { replace: true })
     const role = me?.roles.find((r) => r.id === roleId)
@@ -177,7 +177,7 @@ function UserMenu() {
             // End this token on the server too; sign out locally even if that fails.
             await api.post('/auth/logout').catch(() => {})
             logout()
-            useTabs.setState({ tabs: [] })
+            clearTabs()
             queryClient.clear()
             navigate('/login', { replace: true })
           }}
