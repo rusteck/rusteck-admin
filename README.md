@@ -4,7 +4,7 @@
 Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, codegen, and multi-tenancy — then ship **one release binary** (API + SPA + Swagger).
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ Build an internal **admin panel** with JWT **RBAC**, dynamic menus, plugins, cod
 
 <p align="center">
   English | <a href="README.zh-CN.md">简体中文</a>
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3">v0.1.3</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4">v0.1.4</a>
   · <a href="docs/getting-started.md">Getting started</a>
 </p>
 
