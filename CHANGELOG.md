@@ -43,6 +43,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- "Forgot password?": `POST /api/auth/forgot` is also limited per client address (10 requests per 15 minutes, then 429), on top of one mail a minute per email address, so one client can no longer mail every account in turn. The client address is resolved through `TRUSTED_PROXIES`, as for login limits
 - Parameters: `system.config` (System Settings) and `system.initialized` (the setup flag) can no longer be created, edited, renamed or deleted through `/api/params` (400). The list wrote them unchecked: settings outside their bounds applied at the next start, and `system.initialized = false` reopened the first-run wizard. They change only through System Settings, bundle import and setup, which validate and apply them
 - Tenants: a platform user who may create tenants but isn't an admin can no longer hand the new tenant's admin role more than they hold. A template role with menus or APIs beyond the caller is refused (403), and the default package is cut down to the caller's own grants; platform admins are unaffected
 - Captchas can no longer push security state out of memory: `GET /api/auth/captcha` is limited to 30 per minute per client address (429 past that), and in memory captchas live in a store of their own, so a flood only evicts other captchas, never login failure counts, lockouts or reset codes. With Redis, use `maxmemory-policy volatile-ttl` (the demo Compose file now does) or `noeviction`
