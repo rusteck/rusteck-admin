@@ -7,7 +7,7 @@ Chinese (more detail): [directory.zh-CN.md](directory.zh-CN.md)
 ```text
 rusteck-admin/
 ├── README*.md, LICENSE, CHANGELOG, CONTRIBUTING*, SECURITY
-├── Dockerfile, docker-compose.yml, .github/
+├── Dockerfile, docker-compose.yml, render.yaml, .github/
 ├── deploy/demo/          # public demo site (Compose + Caddy + nightly reset)
 ├── docs/                 # guides & screenshots
 ├── scripts/              # helpers (bench)
@@ -23,7 +23,8 @@ rusteck-admin/
 | `LICENSE` | Required at root |
 | `SECURITY.md` / `CONTRIBUTING*` / `CHANGELOG.md` | Community conventions |
 | `Dockerfile` / `docker-compose.yml` | One-command run |
+| `render.yaml` | One-click Render deploy (Blueprint) |
 | `deploy/demo/` | Public demo site on a VPS: [demo-site.md](demo-site.md) |
-| `.github/` | CI and issue templates |
+| `.github/` | CI, dependency audit, release image, issue templates |
 
 Core admin features → `server/src/modules/`. Business plugins → `server/src/plugins/` (+ `web/src/pages/plugins/`).
