@@ -61,7 +61,14 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: RoleReq) -> Re
     if tenant_id != tenant::PLATFORM && code == ADMIN_ROLE {
         return Err(AppError::Conflict(format!("role code {code} already exists")));
     }
-    if role::Entity::find().filter(role::Column::Code.eq(&code)).count(&state.db).await? > 0 {
+    // Codes are unique per tenant (the database enforces it too, for racing requests): another
+    // tenant's roles are neither a clash nor something to reveal.
+    let clash = role::Entity::find()
+        .filter(role::Column::TenantId.eq(tenant_id))
+        .filter(role::Column::Code.eq(&code))
+        .count(&state.db)
+        .await?;
+    if clash > 0 {
         return Err(AppError::Conflict(format!("role code {code} already exists")));
     }
     let path = home_path(&req)?;
@@ -89,6 +96,7 @@ pub async fn update(state: &AppState, current: &CurrentUser, id: i64, req: RoleR
         return Err(AppError::bad_request("the admin role's code cannot be changed"));
     }
     let clash = role::Entity::find()
+        .filter(role::Column::TenantId.eq(r.tenant_id))
         .filter(role::Column::Code.eq(&code))
         .filter(role::Column::Id.ne(id))
         .count(&state.db)

@@ -189,10 +189,8 @@ async fn create_tenant(State(state): State<AppState>, Json(req): Json<CreateTena
     if user::Entity::find().filter(user::Column::Username.eq(username)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("username {username} already exists")));
     }
+    // The tenant is new, so its role codes can't clash (they are unique per tenant).
     let role_code = format!("{code}_admin");
-    if role::Entity::find().filter(role::Column::Code.eq(&role_code)).count(&state.db).await? > 0 {
-        return Err(AppError::Conflict(format!("role code {role_code} already exists")));
-    }
     let (menus, apis) = package(&state, req.template_role_id).await?;
     let now = Utc::now();
     let txn = state.db.begin().await?;
