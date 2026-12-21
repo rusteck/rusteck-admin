@@ -155,7 +155,7 @@ async fn tenants_are_kept_apart() {
 
 async fn tenant_admin(app: &axum::Router, admin: &str, code: &str) -> String {
     let body =
-        json!({"code": code, "name": code, "admin_username": format!("{code}_admin"), "admin_password": "123456"});
+        json!({"code": code, "name": code, "admin_username": format!("{code}_admin"), "admin_password": "12345678"});
     let (status, res) = call(app, Method::POST, "/api/tenants", Some(admin), Some(body)).await;
     assert_eq!(status, StatusCode::OK, "{res}");
     login(app, &format!("{code}_admin")).await

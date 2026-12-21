@@ -26,7 +26,7 @@ async fn forgot(app: &Router, email: &str) -> (StatusCode, Value) {
 
 /// Creates `username` with an email address.
 async fn set_email(app: &Router, admin: &str, username: &str, email: &str, enabled: bool) {
-    let user = json!({"username": username, "password": "123456", "nickname": username, "email": email,
+    let user = json!({"username": username, "password": "12345678", "nickname": username, "email": email,
         "enabled": enabled, "role_ids": []});
     let (status, body) = call(app, Method::POST, "/api/users", Some(admin), Some(user)).await;
     assert_eq!(status, StatusCode::OK, "{body}");

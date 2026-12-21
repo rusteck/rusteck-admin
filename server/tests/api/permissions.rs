@@ -404,7 +404,7 @@ async fn writes_drop_only_the_cache_entries_they_touch() {
     let app = build_app_with(db.clone(), Jwt::new("test-secret", 1), test_settings()).await.unwrap();
     let admin = login(&app, "admin").await;
     let user_role = role_id(&app, &admin, "user").await;
-    let tom = json!({"username": "tom", "password": "123456", "nickname": "Tom"});
+    let tom = json!({"username": "tom", "password": "12345678", "nickname": "Tom"});
     let (_, created) = call(&app, Method::POST, "/api/users", Some(&admin), Some(tom)).await;
     let tom = created["data"].as_i64().unwrap();
     let (_, created) =

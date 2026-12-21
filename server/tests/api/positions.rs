@@ -67,7 +67,7 @@ async fn positions_crud_with_unique_codes() {
         Method::POST,
         "/api/users",
         Some(&admin),
-        Some(json!({"username": "eve", "password": "123456", "nickname": "Eve", "position_id": dev})),
+        Some(json!({"username": "eve", "password": "12345678", "nickname": "Eve", "position_id": dev})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -92,7 +92,7 @@ async fn positions_crud_with_unique_codes() {
         Method::POST,
         "/api/users",
         Some(&admin),
-        Some(json!({"username": "eve2", "password": "123456", "nickname": "Eve", "position_id": 999_999})),
+        Some(json!({"username": "eve2", "password": "12345678", "nickname": "Eve", "position_id": 999_999})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -109,7 +109,7 @@ async fn tenants_have_their_own_positions() {
     let admin = login(&app, "admin").await;
     let (_, platform) = create(&app, &admin, json!({"name": "Manager", "code": "mgr"})).await;
     let platform = platform["data"].as_i64().unwrap();
-    let tenant = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "123456"});
+    let tenant = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "12345678"});
     let (status, body) = call(&app, Method::POST, "/api/tenants", Some(&admin), Some(tenant)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let acme = login(&app, "acme_admin").await;
@@ -144,7 +144,7 @@ async fn tenants_have_their_own_positions() {
         Method::POST,
         "/api/users",
         Some(&acme),
-        Some(json!({"username": "acme_eve", "password": "123456", "nickname": "Eve", "position_id": platform})),
+        Some(json!({"username": "acme_eve", "password": "12345678", "nickname": "Eve", "position_id": platform})),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -153,7 +153,7 @@ async fn tenants_have_their_own_positions() {
         Method::POST,
         "/api/users",
         Some(&acme),
-        Some(json!({"username": "acme_eve", "password": "123456", "nickname": "Eve", "position_id": own})),
+        Some(json!({"username": "acme_eve", "password": "12345678", "nickname": "Eve", "position_id": own})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");

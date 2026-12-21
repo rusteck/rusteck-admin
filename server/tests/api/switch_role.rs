@@ -32,7 +32,7 @@ fn menu_paths(tree: &Value) -> Vec<String> {
 async fn two_role_user(app: &Router, admin: &str) -> (i64, Value, Value) {
     let user_role = role_id(app, admin, "user").await;
     let admin_role = role_id(app, admin, "admin").await;
-    let bob = json!({"username": "bob", "password": "123456", "nickname": "Bob", "role_ids": [admin_role, user_role]});
+    let bob = json!({"username": "bob", "password": "12345678", "nickname": "Bob", "role_ids": [admin_role, user_role]});
     let (status, body) = call(app, Method::POST, "/api/users", Some(admin), Some(bob)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     (body["data"].as_i64().unwrap(), admin_role, user_role)
