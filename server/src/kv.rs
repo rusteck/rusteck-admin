@@ -14,6 +14,8 @@ use moka::sync::Cache;
 use redis::AsyncCommands;
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::security::Stale;
+
 const PREFIX: &str = "rusteck:";
 const CHANNEL: &str = "rusteck:events";
 /// Values never live longer than this, whatever TTL is asked for (bounds the memory store).
@@ -22,8 +24,8 @@ const MAX_TTL: Duration = Duration::from_secs(24 * 3600);
 /// Something other instances must react to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// Users, roles or permissions changed: drop cached ones.
-    Invalidate,
+    /// Users, roles or permissions changed: drop the cached ones named.
+    Invalidate(Stale),
     /// System settings changed: read them again.
     Settings,
     /// This user's notifications changed (`None`: possibly anyone's).
@@ -33,7 +35,16 @@ pub enum Event {
 impl Event {
     fn name(self) -> String {
         match self {
-            Self::Invalidate => "invalidate".into(),
+            Self::Invalidate(stale) => match stale {
+                Stale::All => "invalidate".into(),
+                Stale::Perms => "invalidate:perms".into(),
+                Stale::Users => "invalidate:users".into(),
+                Stale::User(id) => format!("invalidate:user:{id}"),
+                Stale::Role(id) => format!("invalidate:role:{id}"),
+                Stale::Tenant(id) => format!("invalidate:tenant:{id}"),
+                Stale::ApiTokens => "invalidate:tokens".into(),
+                Stale::Revoked => "invalidate:revoked".into(),
+            },
             Self::Settings => "settings".into(),
             Self::Notify(None) => "notify".into(),
             Self::Notify(Some(user)) => format!("notify:{user}"),
@@ -42,10 +53,26 @@ impl Event {
 
     fn parse(s: &str) -> Option<Self> {
         match s {
-            "invalidate" => Some(Self::Invalidate),
+            "invalidate" => Some(Self::Invalidate(Stale::All)),
+            "invalidate:perms" => Some(Self::Invalidate(Stale::Perms)),
+            "invalidate:users" => Some(Self::Invalidate(Stale::Users)),
+            "invalidate:tokens" => Some(Self::Invalidate(Stale::ApiTokens)),
+            "invalidate:revoked" => Some(Self::Invalidate(Stale::Revoked)),
             "settings" => Some(Self::Settings),
             "notify" => Some(Self::Notify(None)),
-            _ => s.strip_prefix("notify:")?.parse().ok().map(|user| Self::Notify(Some(user))),
+            _ => {
+                if let Some(rest) = s.strip_prefix("invalidate:") {
+                    let (kind, id) = rest.split_once(':')?;
+                    let id = id.parse().ok()?;
+                    return match kind {
+                        "user" => Some(Self::Invalidate(Stale::User(id))),
+                        "role" => Some(Self::Invalidate(Stale::Role(id))),
+                        "tenant" => Some(Self::Invalidate(Stale::Tenant(id))),
+                        _ => None,
+                    };
+                }
+                s.strip_prefix("notify:")?.parse().ok().map(|user| Self::Notify(Some(user)))
+            }
         }
     }
 }
@@ -276,9 +303,25 @@ mod tests {
 
     #[test]
     fn events_survive_the_wire() {
-        for e in [Event::Invalidate, Event::Settings, Event::Notify(None), Event::Notify(Some(7))] {
+        let stale = [
+            Stale::All,
+            Stale::Perms,
+            Stale::Users,
+            Stale::User(3),
+            Stale::Role(4),
+            Stale::Tenant(5),
+            Stale::ApiTokens,
+            Stale::Revoked,
+        ];
+        for e in stale.map(Event::Invalidate).into_iter().chain([
+            Event::Settings,
+            Event::Notify(None),
+            Event::Notify(Some(7)),
+        ]) {
             assert_eq!(Event::parse(&e.name()), Some(e));
         }
+        assert_eq!(Event::parse("invalidate:role:x"), None);
+        assert_eq!(Event::parse("invalidate:menu:1"), None);
         assert_eq!(Event::parse("notify:x"), None);
     }
 

@@ -6,6 +6,10 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Server: the auth and permission caches are dropped only by writes that change them, and only for what changed: a user's entry (`/users/{id}`, password changes, role switches), the holders of a role plus the permission index (`/roles/{id}…`), the permission index (`/apis`), a tenant's users (`/tenants/{id}`) or API tokens. Marking notifications read, uploading an avatar, editing menus or departments and other unrelated writes no longer empty every cache or broadcast an invalidation to other instances. Cache events over Redis now name what to drop; during a rolling upgrade an older instance ignores the new targeted events and catches up within the caches' one-minute lifetime
+
 ## [0.1.4] — 2026-12-21
 
 ### Added
