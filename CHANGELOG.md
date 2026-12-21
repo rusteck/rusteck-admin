@@ -6,6 +6,18 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-21
+
+### Upgrade notes / breaking
+
+- **Behind a reverse proxy, set `TRUSTED_PROXIES`.** It is empty by default, and a private socket peer is no longer taken for a proxy by itself: without it `X-Forwarded-For` is ignored and every visitor shares the proxy's address in logs and for the per-address login, captcha and password-reset limits. List only your proxies (CIDR blocks or addresses, comma-separated)
+- **Public demos (`DEMO_MODE`) need `DEMO_USER_PASSWORD`** in `deploy/demo/.env`: setup that keeps the `demo` account now requires a new password for it (`demo_password`), so `demo` / `123456` no longer survives. `deploy/demo/reset.sh` refuses to run without it
+- **Role and position codes are unique per tenant.** Migrations `m20261225_000001_role_code_per_tenant` and `m20261226_000001_position_code_per_tenant` run automatically at startup on Postgres, MySQL and SQLite and keep every row and id; nothing to do. Going back to 0.1.x afterwards fails once two tenants share a code
+- **`STATIC_DIR` is no longer needed**: the release binary and the Docker image carry the web build. Remove it unless you mean to serve another build from disk instead of the embedded one
+- New passwords need at least 8 characters (existing passwords keep working until changed)
+- `/api/params` refuses `system.config` and `system.initialized` (400): change settings with `PUT /api/system/config` or a bundle import
+- With Redis, use `maxmemory-policy volatile-ttl` or `noeviction` (not `allkeys-*`)
+
 ### Added
 
 - CI: an Audit workflow (pushes, pull requests and weekly) runs `cargo deny check` against `server/deny.toml`, which covers RustSec advisories, a permissive-only license allow-list, crates.io-only sources and duplicate versions as warnings. It also runs `pnpm audit --prod --audit-level high`, which fails on high or critical advisories in shipped front-end dependencies; the full audit, dev tooling included, is printed without failing
@@ -147,7 +159,8 @@ First public scaffold release: an integrated Rust + React admin for teams that n
 - `CODEGEN_ROOT` is development-only (preview without it)
 - Production should set `JWT_SECRET` and a real `DATABASE_URL`
 
-[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/rusteck/rusteck-admin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rusteck/rusteck-admin/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/rusteck/rusteck-admin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/rusteck/rusteck-admin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/rusteck/rusteck-admin/compare/v0.1.1...v0.1.2
