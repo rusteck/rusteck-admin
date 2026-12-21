@@ -17,6 +17,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::{
     auth::hash_password,
+    client::ClientInfo,
     entity::user,
     error::{ApiResult, AppError, ok_empty},
     queue::Push,
@@ -27,6 +28,10 @@ use crate::{
 const MAX_ATTEMPTS: u8 = 5;
 /// How long a mailed code stays valid.
 const CODE_TTL: Duration = Duration::from_secs(15 * 60);
+/// Reset requests one client address may make per [`FORGOT_IP_WINDOW`], whatever addresses they
+/// name: the per-address limit alone lets one client mail every account once a minute.
+pub const FORGOTS_PER_IP: u64 = 10;
+pub const FORGOT_IP_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 pub fn public_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(forgot)).routes(routes!(reset))
@@ -49,14 +54,21 @@ fn mail_off() -> AppError {
 }
 
 /// Send a reset code to an account's email address. Answers the same whether or not the address
-/// belongs to an account.
+/// belongs to an account; 429 past [`FORGOTS_PER_IP`] requests from one client address.
 #[utoipa::path(post, path = "/auth/forgot", tag = "auth", request_body = ForgotReq)]
-async fn forgot(State(state): State<AppState>, Json(req): Json<ForgotReq>) -> ApiResult<()> {
+async fn forgot(State(state): State<AppState>, client: ClientInfo, Json(req): Json<ForgotReq>) -> ApiResult<()> {
     if state.setup_required().await? {
         return Err(AppError::Forbidden("finish the first-run setup before resetting passwords".into()));
     }
     if state.mailer.is_none() {
         return Err(mail_off());
+    }
+    // Every request counts, known address or not, so the answer still tells nothing about accounts.
+    // The client address is the one `TRUSTED_PROXIES` resolves, as for login limits.
+    if let Some(ip) = client.limit_key()
+        && state.kv.incr(&format!("forgot-ip:{ip}"), FORGOT_IP_WINDOW).await? > FORGOTS_PER_IP
+    {
+        return Err(AppError::TooManyRequests("too many password reset requests; try again later".into()));
     }
     let key = req.email.trim().to_lowercase();
     // One mail a minute per address.
