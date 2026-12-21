@@ -38,6 +38,7 @@ pub mod tenants;
 pub mod users;
 
 use axum::middleware::from_fn_with_state;
+use sea_orm::sea_query::LikeExpr;
 use serde::{Deserialize, Serialize};
 use utoipa::{
     IntoParams, Modify, OpenApi, ToSchema,
@@ -49,7 +50,7 @@ use crate::{
     middleware::{
         auth::require_auth,
         demo, oplog,
-        permission::{invalidate_on_write, require_permission},
+        permission::{Owns, invalidate_on_write, require_permission},
     },
     state::{AppState, RouteInfo},
 };
@@ -96,18 +97,23 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(ai::session_routes())
         .merge(notifications::session_routes())
         .merge(exports::session_routes())
-        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), demo::guard))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
+    // Only writes the auth and permission caches read drop cached entries. Menus, departments
+    // and data scope are read from the database per request; tenants, API tokens, sign-in and
+    // settings drop what they change in their handlers.
+    let owns = |router: OpenApiRouter<AppState>, owns: Owns| {
+        router.route_layer(from_fn_with_state((state.clone(), owns), invalidate_on_write))
+    };
     let protected = OpenApiRouter::new()
-        .merge(users::routes())
+        .merge(owns(users::routes(), Owns::Users))
         .merge(departments::routes())
         .merge(positions::routes())
-        .merge(roles::routes())
+        .merge(owns(roles::routes(), Owns::Roles))
         .merge(menus::routes())
-        .merge(apis::routes())
+        .merge(owns(apis::routes(), Owns::Apis))
         .merge(logs::routes())
         .merge(login_logs::routes())
         .merge(error_logs::routes())
@@ -134,9 +140,9 @@ pub fn router(state: &AppState) -> (axum::Router<AppState>, utoipa::openapi::Ope
         .merge(health::routes());
     let protected_routes = collect_routes(&OpenApiRouter::<AppState>::new().nest("/api", protected.clone()));
     let _ = state.protected_routes.set(protected_routes);
-    // Layers run bottom-up: auth, then the demo guard, then operation log, then the permission check.
+    // Layers run bottom-up: auth, then the demo guard, then operation log, then the permission check
+    // (cache invalidation, per router above, runs innermost).
     let protected = protected
-        .route_layer(from_fn_with_state(state.clone(), invalidate_on_write))
         .route_layer(from_fn_with_state(state.clone(), require_permission))
         .route_layer(from_fn_with_state(state.clone(), oplog::record))
         .route_layer(from_fn_with_state(state.clone(), demo::guard))
@@ -181,9 +187,36 @@ impl PageQuery {
         (self.page.unwrap_or(1).max(1), self.page_size.unwrap_or(10).clamp(1, 500))
     }
 
-    pub fn keyword(&self) -> Option<String> {
-        self.keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(|k| format!("%{k}%"))
+    /// The keyword as a LIKE pattern matching it anywhere, literally (see [`like_contains`]).
+    pub fn keyword(&self) -> Option<LikeExpr> {
+        self.keyword.as_deref().map(str::trim).filter(|k| !k.is_empty()).map(like_contains)
     }
+}
+
+/// Escape character for LIKE patterns. Not a backslash: Postgres and MySQL treat it as the default
+/// escape and MySQL also as a string-literal escape, SQLite as neither; `!` means the same everywhere.
+pub const LIKE_ESCAPE: char = '!';
+
+/// `text` with LIKE's wildcards (`%`, `_`) and [`LIKE_ESCAPE`] escaped, so each matches only itself.
+pub fn escape_like(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '%' | '_') || c == LIKE_ESCAPE {
+            out.push(LIKE_ESCAPE);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A LIKE pattern for values containing `text` literally: `LIKE '%…%' ESCAPE '!'`.
+pub fn like_contains(text: &str) -> LikeExpr {
+    LikeExpr::new(format!("%{}%", escape_like(text))).escape(LIKE_ESCAPE)
+}
+
+/// A LIKE pattern for values starting with `text` literally.
+pub fn like_prefix(text: &str) -> LikeExpr {
+    LikeExpr::new(format!("{}%", escape_like(text))).escape(LIKE_ESCAPE)
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -197,4 +230,34 @@ pub struct PageData<T> {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct IdsBody {
     pub ids: Vec<i64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use sea_orm::{ColumnTrait, DbBackend, EntityTrait, QueryFilter, QueryTrait};
+
+    use super::*;
+    use crate::entity::user;
+
+    #[test]
+    fn like_wildcards_match_only_themselves() {
+        assert_eq!(escape_like("50%_off!"), "50!%!_off!!");
+        assert_eq!(escape_like(r"a\b"), r"a\b", "a backslash is an ordinary character");
+        let q = PageQuery { keyword: Some("  a_b ".into()), ..Default::default() };
+        let sql =
+            |backend| user::Entity::find().filter(user::Column::Username.like(q.keyword().unwrap())).build(backend);
+        for (backend, quoted) in [
+            (DbBackend::Postgres, r#""username" LIKE $1 ESCAPE '!'"#),
+            (DbBackend::Sqlite, r#""username" LIKE ? ESCAPE '!'"#),
+        ] {
+            let stmt = sql(backend);
+            assert!(stmt.sql.contains(quoted), "{}", stmt.sql);
+            assert_eq!(stmt.values.unwrap().0, vec!["%a!_b%".into()]);
+        }
+        let stmt = sql(DbBackend::MySql);
+        assert!(stmt.sql.contains("`username` LIKE ? ESCAPE '!'"), "{}", stmt.sql);
+        let prefix =
+            user::Entity::find().filter(user::Column::Username.like(like_prefix("my_book/"))).build(DbBackend::Sqlite);
+        assert_eq!(prefix.values.unwrap().0, vec!["my!_book/%".into()]);
+    }
 }

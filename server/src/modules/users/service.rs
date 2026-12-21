@@ -63,10 +63,10 @@ async fn filtered(
     if let Some(kw) = page.keyword() {
         select = select.filter(
             Condition::any()
-                .add(user::Column::Username.like(&kw))
-                .add(user::Column::Nickname.like(&kw))
-                .add(user::Column::Email.like(&kw))
-                .add(user::Column::Phone.like(&kw)),
+                .add(user::Column::Username.like(kw.clone()))
+                .add(user::Column::Nickname.like(kw.clone()))
+                .add(user::Column::Email.like(kw.clone()))
+                .add(user::Column::Phone.like(kw.clone())),
         );
     }
     Ok(select)

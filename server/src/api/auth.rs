@@ -12,6 +12,7 @@ use crate::{
     entity::{jwt_blacklist, login_log, menu, role, role_menu, user},
     error::{ApiResult, AppError, ok, ok_empty},
     middleware::CurrentUser,
+    security::Stale,
     state::AppState,
 };
 
@@ -164,7 +165,7 @@ async fn check_login(
         let mut am = user.clone().into_active_model();
         am.token_version = Set(version);
         am.update(&state.db).await?;
-        state.cache.invalidate();
+        state.cache.invalidate_for(Stale::User(user.id));
     }
     let issued = state.jwt.issue(user.id, &user.username, version)?;
     Ok(LoginResp { token: issued.token, expires_at: issued.expires_at })
@@ -246,11 +247,11 @@ async fn logout(State(state): State<AppState>, current: CurrentUser) -> ApiResul
 
 /// Ends every session of `user_id` (after a password change or reset).
 pub async fn end_sessions(state: &AppState, user: user::Model) -> Result<(), AppError> {
-    let version = user.token_version + 1;
+    let (id, version) = (user.id, user.token_version + 1);
     let mut am = user.into_active_model();
     am.token_version = Set(version);
     am.update(&state.db).await?;
-    state.cache.invalidate();
+    state.cache.invalidate_for(Stale::User(id));
     Ok(())
 }
 
@@ -449,6 +450,6 @@ async fn switch_role(
     let mut am = u.into_active_model();
     am.active_role_id = Set(req.role_id);
     am.update(&state.db).await?;
-    state.cache.invalidate();
+    state.cache.invalidate_for(Stale::User(current.id));
     ok_empty()
 }

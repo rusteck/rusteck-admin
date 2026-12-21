@@ -220,7 +220,7 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
     // Changes made through another instance.
     let listener = state.clone();
     kv.listen(move |event| match event {
-        kv::Event::Invalidate => listener.cache.invalidate_local(),
+        kv::Event::Invalidate(stale) => listener.cache.invalidate_local(stale),
         kv::Event::Notify(user) => listener.hub.tell(user),
         kv::Event::Settings => {
             let state = listener.clone();

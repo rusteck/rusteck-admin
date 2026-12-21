@@ -198,8 +198,18 @@ async fn exports_run_in_the_background_as_their_user() {
     assert_eq!(done["status"], "done", "{done}");
     assert!(done["filename"].as_str().unwrap().starts_with("users-"));
 
-    let (_, mine) = call(&app, Method::GET, "/api/notifications?unread=true", Some(&admin), None).await;
-    assert_eq!(mine["data"]["list"][0]["subject"], format!("export:{}", done["id"]));
+    // The notification is sent just after the export is marked done.
+    let subject = format!("export:{}", done["id"]);
+    let mut latest = Value::Null;
+    for _ in 0..50 {
+        let (_, mine) = call(&app, Method::GET, "/api/notifications?unread=true", Some(&admin), None).await;
+        latest = mine["data"]["list"][0]["subject"].clone();
+        if latest == subject.as_str() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(latest, subject.as_str());
     let uri = format!("/api/exports/{}/download", done["id"]);
     assert_eq!(download(&app, &uri, &demo).await.0, StatusCode::NOT_FOUND, "someone else's");
     let (status, bytes) = download(&app, &uri, &admin).await;

@@ -6,6 +6,16 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Server: role codes are unique per tenant instead of across the whole installation, so two tenants can each have a `finance` role; a clash names only the caller's own tenant. Migration `m20261225_000001_role_code_per_tenant` replaces the unique on `sys_roles.code` with one on `(tenant_id, code)` on Postgres, MySQL and SQLite (where the table is rebuilt), keeping every role and id. Only the platform's own `admin` role bypasses permission checks, now checked by tenant as well as code
+- Server: the auth and permission caches are dropped only by writes that change them, and only for what changed: a user's entry (`/users/{id}`, password changes, role switches), the holders of a role plus the permission index (`/roles/{id}…`), the permission index (`/apis`), a tenant's users (`/tenants/{id}`) or API tokens. Marking notifications read, uploading an avatar, editing menus or departments and other unrelated writes no longer empty every cache or broadcast an invalidation to other instances. Cache events over Redis now name what to drop; during a rolling upgrade an older instance ignores the new targeted events and catches up within the caches' one-minute lifetime
+
+### Fixed
+
+- Server: keyword searches (users, APIs, logs, dictionaries, files, forms, tenants, jobs, …) treated `%` and `_` as wildcards, so searching `%` listed everything and `a_b` matched `axb`. They now match literally, with `ESCAPE '!'` on all three databases; plugin removal's `/api/plugins/{name}/` route match is escaped the same way, and generated plugins search the same way
+- Server: a request that hit a database unique constraint (two requests racing past the same existence check) answered 500; it is now a 409 on Postgres (23505), MySQL (1062 and kin) and SQLite (2067/1555), without the database's message, which can name another tenant's values
+
 ### Security
 
 - Tenants: a platform user who may create tenants but isn't an admin can no longer hand the new tenant's admin role more than they hold. A template role with menus or APIs beyond the caller is refused (403), and the default package is cut down to the caller's own grants; platform admins are unaffected

@@ -74,7 +74,9 @@ async fn list_tenants(State(state): State<AppState>, Query(q): Query<PageQuery>)
     let (page, page_size) = q.bounds();
     let mut query = tenant::Entity::find().order_by_asc(tenant::Column::Id);
     if let Some(k) = q.keyword() {
-        query = query.filter(Condition::any().add(tenant::Column::Name.like(&k)).add(tenant::Column::Code.like(&k)));
+        query = query.filter(
+            Condition::any().add(tenant::Column::Name.like(k.clone())).add(tenant::Column::Code.like(k.clone())),
+        );
     }
     let paginator = query.paginate(&state.db, page_size);
     let total = paginator.num_items().await?;
@@ -223,10 +225,8 @@ async fn create_tenant(
     if user::Entity::find().filter(user::Column::Username.eq(username)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("username {username} already exists")));
     }
+    // The tenant is new, so its role codes can't clash (they are unique per tenant).
     let role_code = format!("{code}_admin");
-    if role::Entity::find().filter(role::Column::Code.eq(&role_code)).count(&state.db).await? > 0 {
-        return Err(AppError::Conflict(format!("role code {role_code} already exists")));
-    }
     let (menus, apis) = package(&state, &current, req.template_role_id).await?;
     let now = Utc::now();
     let txn = state.db.begin().await?;
@@ -305,7 +305,7 @@ async fn update_tenant(
     am.updated_at = Set(Utc::now().into());
     am.update(&state.db).await?;
     // Cached sign-ins carry the tenant's standing.
-    state.cache.invalidate();
+    state.cache.invalidate_for(crate::security::Stale::Tenant(id));
     ok_empty()
 }
 
