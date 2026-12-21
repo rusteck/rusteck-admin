@@ -47,7 +47,7 @@ The Rust ecosystem still lacks a **batteries-included admin scaffold**: auth, me
 |---|---|
 | URL | `https://<demo-domain>` |
 | Super Admin | `admin` / `<demo-password>` |
-| Limited user | `demo` / `123456` |
+| Limited user | `demo` / `<demo-user-password>` |
 
 Data is wiped every night (04:00 UTC+8); please don't enter real information. Uploads, system settings and changes to these accounts are disabled there.
 
@@ -153,7 +153,7 @@ cd web && pnpm install && pnpm dev
 | Account | Password | Access |
 |---------|----------|--------|
 | `admin` (or the name you chose) | the one you set in the wizard | Full |
-| `demo` | `123456` | Dashboard + profile; only if you tick "Keep the demo account" in the wizard |
+| `demo` | the one you set in the wizard | Dashboard + profile; only if you tick "Keep the demo account" in the wizard, which then asks for a new password (the seeded `123456` is public) |
 
 ### 3.3 Production
 
@@ -256,7 +256,8 @@ Environment variables (or `server/.env`):
 | `DEMO_ACCOUNTS` | – | `user:password,…` published on a demo's login page |
 | `CAPTCHA_AFTER_FAILURES` | `3` | `0` always, `-1` never |
 | `MAX_LOGIN_FAILURES` / `LOGIN_LOCKOUT_MINUTES` | `10` / `15` | |
-| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never); behind a proxy on a public address, raise it or set `0` |
+| `MAX_IP_LOGIN_FAILURES` | `50` | failed logins per client address per lockout window (`0` never) |
+| `TRUSTED_PROXIES` | unset (none) | reverse proxies whose `X-Forwarded-For` is believed, e.g. `10.0.0.0/8,127.0.0.1`; unset, the socket peer is the client. **Set it behind a proxy**, or every visitor shares the proxy's address (logs, login and captcha limits) |
 | `SINGLE_LOGIN` | `false` | new sign-in ends other sessions |
 | `SCHEDULER` | `true` | run cron jobs in this process |
 | `QUEUE_WORKERS` | `4` | `0` = leave queue to other instances |
@@ -265,7 +266,7 @@ Environment variables (or `server/.env`):
 | `ANTHROPIC_API_KEY` | unset | AI assist (Claude) |
 | `OPENAI_API_KEY` / `OPENAI_BASE_URL` | unset / OpenAI | OpenAI-compatible AI |
 | `AI_MODEL` / `AI_PROVIDER` | `claude-opus-5-5` / – | |
-| `CODEGEN_ROOT` | unset | write generated code; **dev only** |
+| `CODEGEN_ROOT` | unset | write generated code; **dev only**: outside a debug build with `RUSTECK_DEV=1` the server logs a warning and the server monitor shows it |
 | `RUST_LOG` | `rusteck_server=info,tower_http=info` | |
 
 ## 9. Contributing

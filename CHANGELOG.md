@@ -6,6 +6,15 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Tenants: a platform user who may create tenants but isn't an admin can no longer hand the new tenant's admin role more than they hold. A template role with menus or APIs beyond the caller is refused (403), and the default package is cut down to the caller's own grants; platform admins are unaffected
+- Captchas can no longer push security state out of memory: `GET /api/auth/captcha` is limited to 30 per minute per client address (429 past that), and in memory captchas live in a store of their own, so a flood only evicts other captchas, never login failure counts, lockouts or reset codes. With Redis, use `maxmemory-policy volatile-ttl` (the demo Compose file now does) or `noeviction`
+- Client addresses: new `TRUSTED_PROXIES` (CIDR blocks or addresses, comma-separated; empty by default). `X-Forwarded-For` is believed only when the socket peer is listed, taking the rightmost hop that isn't; logs and login limits now use the same address. **Behind a reverse proxy, set it**: a private peer is no longer taken for a proxy by itself, so without it every visitor shares the proxy's address and its login limits. The demo Compose file sets it
+- One password rule everywhere a password is set (setup, reset by code, changing your own, creating, resetting and importing users, a new tenant's admin): at least 8 characters, counted as characters rather than bytes (it was 6 bytes in most places)
+- Setup: keeping the `demo` account now requires a new password for it (`demo_password`; a field in the wizard), so `demo` / `123456` no longer survives setup. The demo deployment reads it from the new `DEMO_USER_PASSWORD` in `deploy/demo/.env` (required)
+- `CODEGEN_ROOT` set outside development (a release build, or no `RUSTECK_DEV=1`) logs a loud warning at startup and shows on the server monitor (`warnings` in `GET /api/system/server`)
+
 ## [0.1.4] — 2026-12-21
 
 ### Added

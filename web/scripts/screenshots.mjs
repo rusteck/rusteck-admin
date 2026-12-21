@@ -44,7 +44,7 @@ async function setupAndLogin() {
   const status = await api('GET', '/setup')
   if (status.required) {
     await api('POST', '/setup', {
-      json: { site_name: 'rusteck', username: USER, nickname: 'Administrator', password: PASSWORD, email: 'admin@example.com', keep_demo: true, token: SETUP_TOKEN },
+      json: { site_name: 'rusteck', username: USER, nickname: 'Administrator', password: PASSWORD, email: 'admin@example.com', keep_demo: true, demo_password: 'rusteck-demo-user', token: SETUP_TOKEN },
     })
   }
   return (await api('POST', '/auth/login', { json: { username: USER, password: PASSWORD } })).token

@@ -98,9 +98,7 @@ async fn reset(State(state): State<AppState>, Json(req): Json<ResetReq>) -> ApiR
     if state.mailer.is_none() {
         return Err(mail_off());
     }
-    if req.password.len() < 6 {
-        return Err(AppError::bad_request("password must be at least 6 characters"));
-    }
+    crate::auth::validate_password(&req.password).map_err(AppError::bad_request)?;
     let key = req.email.trim().to_lowercase();
     let wrong = || AppError::bad_request("wrong or expired code");
     let slot = format!("reset:{key}");

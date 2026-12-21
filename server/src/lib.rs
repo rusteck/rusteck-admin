@@ -70,6 +70,8 @@ pub struct Settings {
     pub setup_token: Option<String>,
     /// Redis for state shared between instances (`REDIS_URL`); `None` keeps it in memory.
     pub redis_url: Option<String>,
+    /// Reverse proxies whose `X-Forwarded-For` is believed (`TRUSTED_PROXIES`); empty: none.
+    pub trusted_proxies: client::TrustedProxies,
     /// More databases by alias (`DATABASE_URL_<ALIAS>`), for plugins that keep their data apart.
     pub databases: std::collections::BTreeMap<String, DatabaseConnection>,
     /// The AI model behind "generate with AI"; `None` hides those buttons.
@@ -99,6 +101,7 @@ impl Default for Settings {
             demo_accounts: Vec::new(),
             setup_token: None,
             redis_url: None,
+            trusted_proxies: client::TrustedProxies::default(),
             databases: Default::default(),
             complete_setup: false,
         }
@@ -125,10 +128,16 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         demo,
         demo_accounts,
         redis_url,
+        trusted_proxies,
         databases,
         ai,
         complete_setup,
     } = settings;
+    if let Some(warning) = codegen::write_warning(codegen_root.as_deref()) {
+        tracing::warn!("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+        tracing::warn!("!!! {warning}");
+        tracing::warn!("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
+    }
     migration::Migrator::up(&db, None).await?;
     seed::run(&db).await?;
     if complete_setup {
@@ -258,7 +267,9 @@ pub async fn build_app_with(db: DatabaseConnection, jwt: Jwt, settings: Settings
         .route("/api/{*rest}", any(|| async { error::AppError::not_found("api") }))
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", openapi))
         .nest(storage::PUBLIC_PREFIX, uploads.layer(upload_headers))
-        .with_state(state);
+        .with_state(state)
+        // Read by `ClientInfo`: logs and login limits resolve the client address the same way.
+        .layer(axum::Extension(Arc::new(trusted_proxies)));
     // The MCP endpoint and background exports call the API through the same router, checks and all.
     let _ = app_state.app.set(app.clone());
     // Last: tasks may call the app.

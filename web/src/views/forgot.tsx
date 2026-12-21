@@ -82,11 +82,11 @@ export function ForgotPage() {
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="f-pass">{f.newPassword}</Label>
-                <Input id="f-pass" type="password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required />
+                <Input id="f-pass" type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required />
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="f-confirm">{t.setup.confirm}</Label>
-                <Input id="f-confirm" type="password" minLength={6} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" required />
+                <Input id="f-confirm" type="password" minLength={8} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" required />
               </div>
               <Button type="submit" disabled={reset.isPending || code.length !== 6}>{f.reset}</Button>
               <Button type="button" variant="ghost" size="sm" disabled={send.isPending} onClick={() => send.mutate()}>{f.resend}</Button>

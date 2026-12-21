@@ -22,7 +22,7 @@
 
 `DEMO_MODE=true` 时：
 
-- 登录页列出 `DEMO_ACCOUNTS` 里的账号和密码（点一下填入）。`DEMO_ACCOUNTS=用户名:密码,用户名:密码`，由 `docker-compose.yml` 从 `.env` 的 `DEMO_ADMIN_USER` / `DEMO_ADMIN_PASSWORD` 拼出，另加种子账号 `demo:123456`。
+- 登录页列出 `DEMO_ACCOUNTS` 里的账号和密码（点一下填入）。`DEMO_ACCOUNTS=用户名:密码,用户名:密码`，由 `docker-compose.yml` 从 `.env` 的 `DEMO_ADMIN_USER` / `DEMO_ADMIN_PASSWORD` 拼出，另加 `demo:DEMO_USER_PASSWORD`。
 - 以下写操作对**所有人**返回 403「disabled on the public demo」（通过 MCP 端点转发的调用同样经过这道检查）：
 
 | 被拦的操作 | 原因 |
@@ -146,6 +146,9 @@ nano .env
 | `CADDY_TLS` | 接收 Let's Encrypt 通知的邮箱 |
 | `RUSTECK_VERSION` | 固定版本，**至少 `0.1.3`**（首个带演示保护的版本，不要 `latest`）；0.1.3 发布前演示站无法上线 |
 | `DEMO_ADMIN_PASSWORD` | **公开**的演示管理员密码：≥ 8 位，不能是 `123456`，不能等于用户名，不含 `,` `$` 引号 反斜杠 空格。例如 `Rusteck-Demo-2026` |
+| `DEMO_USER_PASSWORD` | **公开**的受限账号 `demo` 的密码（初始化不再保留种子密码 `123456`），规则同上且不能与管理员密码相同。例如 `Demo-User-2026` |
+
+`docker-compose.yml` 已把 `TRUSTED_PROXIES` 设为 Caddy 所在的内网网段，服务端据此采信 Caddy 追加的 `X-Forwarded-For`，日志与登录限流看到的是访客地址。
 
 `POSTGRES_PASSWORD` / `JWT_SECRET` / `SETUP_TOKEN` 只有运维知道；`DEMO_ADMIN_*` 会显示在登录页和 README 上。
 **不要**添加 `CODEGEN_ROOT`、`SMTP_*`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`STORAGE=s3`。
@@ -162,13 +165,13 @@ v0.1.1 起，初始化向导完成前，除 `/api/setup`、健康检查等公开
 2. 在 Postgres 里 `DROP DATABASE … WITH (FORCE)` 后重建，清空 `/data`（上传、导出文件），如启用 Redis 则 `FLUSHALL`；
 3. 启动服务端，等待健康检查通过（迁移 + 种子数据：`admin/123456`、`demo/123456`）；
 4. 确认镜像带演示保护（`/api/auth/options` 返回 `demo_accounts`），否则停止并报错；
-5. 在容器内 `POST /api/setup`，携带 `.env` 里的 `SETUP_TOKEN`：把 `admin` 改为 `DEMO_ADMIN_USER` / `DEMO_ADMIN_PASSWORD`，站点名 `DEMO_SITE_NAME`，`keep_demo: true` 保留 `demo/123456`（“普通用户”角色，只有仪表盘和个人中心）；
+5. 在容器内 `POST /api/setup`，携带 `.env` 里的 `SETUP_TOKEN`：把 `admin` 改为 `DEMO_ADMIN_USER` / `DEMO_ADMIN_PASSWORD`，站点名 `DEMO_SITE_NAME`，`keep_demo: true` 并以 `DEMO_USER_PASSWORD` 作为 `demo_password` 保留 `demo`（“普通用户”角色，只有仪表盘和个人中心）；
 6. 用两个公开账号各登录一次，失败即退出非 0；
 7. `docker compose up -d` 拉起全部服务（首次会启动 Caddy 并申请证书）。
 
 首次运行时 Caddy 在第 7 步才启动，所以初始化窗口从未对外暴露；之后每晚重置时 Caddy 一直在，但没有 `SETUP_TOKEN` 谁也完成不了初始化。
 
-打开 `https://demo.example.com`，登录页会显示：`演示账号（点击填入）： admin / <DEMO_ADMIN_PASSWORD>  demo / 123456`。
+打开 `https://demo.example.com`，登录页会显示：`演示账号（点击填入）： admin / <DEMO_ADMIN_PASSWORD>  demo / <DEMO_USER_PASSWORD>`。
 
 ### 4.8 每晚自动重置
 
@@ -196,9 +199,9 @@ journalctl -u rusteck-demo-reset -n 50           # 看结果
 D=https://demo.example.com
 curl -s $D/api/auth/options        # "demo":true 和 demo_accounts
 TOKEN=$(curl -s -X POST -H 'Content-Type: application/json' \
-  -d '{"username":"demo","password":"123456"}' $D/api/auth/login | sed -E 's/.*"token":"([^"]+)".*/\1/')
+  -d "{\"username\":\"demo\",\"password\":\"$DEMO_USER_PASSWORD\"}" $D/api/auth/login | sed -E 's/.*"token":"([^"]+)".*/\1/')
 curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"old_password":"123456","new_password":"something-else"}' $D/api/auth/password
+  -d "{\"old_password\":\"$DEMO_USER_PASSWORD\",\"new_password\":\"something-else\"}" $D/api/auth/password
 # → {"code":403,"msg":"disabled on the public demo (DEMO_MODE)"}
 ```
 
@@ -240,7 +243,7 @@ journalctl -u rusteck-demo-reset    # 每晚重置的记录
 | postgres | 512 MB（`shared_buffers=96MB`） | ~55 MB |
 | admin | 384 MB | ~35 MB |
 | caddy | 128 MB | ~15 MB |
-| redis（可选） | 96 MB（`maxmemory 48mb`） | – |
+| redis（可选） | 96 MB（`maxmemory 48mb`，`volatile-ttl`：先淘汰最快过期的键，验证码不会挤掉登录失败计数） | – |
 
 单实例不需要 Redis；要试多实例共享状态时在 `.env` 里加 `COMPOSE_PROFILES=redis` 和 `REDIS_URL=redis://redis:6379/0`。
 

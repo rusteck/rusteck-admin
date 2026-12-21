@@ -120,6 +120,11 @@ impl Config {
                     .map(|v| crate::state::DemoAccount::parse_list(&v))
                     .unwrap_or_default(),
                 redis_url: var("REDIS_URL"),
+                trusted_proxies: crate::client::TrustedProxies::parse(&var("TRUSTED_PROXIES").unwrap_or_default())
+                    .unwrap_or_else(|e| {
+                        eprintln!("{e}");
+                        std::process::exit(2)
+                    }),
                 ai: crate::ai::Ai::from_env()
                     .unwrap_or_else(|e| {
                         eprintln!("AI config: {e}");

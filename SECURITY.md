@@ -51,7 +51,9 @@ We aim to acknowledge within a few days and coordinate a fix before disclosure.
 - Set a long random `JWT_SECRET` (`openssl rand -hex 32`). Known placeholders (`change-me`, …) are **refused at startup**
 - Finish the first-run wizard before exposing the port: login and API auth stay closed while setup is pending
 - Use PostgreSQL (or MySQL) in production, not the demo SQLite volume alone if you need durability/HA
-- Leave `CODEGEN_ROOT` unset outside developer machines
+- Leave `CODEGEN_ROOT` unset outside developer machines (a deployed server with it set warns at startup and on the server monitor)
+- Behind a reverse proxy, set `TRUSTED_PROXIES` to its address(es): otherwise `X-Forwarded-For` is ignored and every visitor shares the proxy's address for logs and login / captcha limits. Never list addresses clients can reach you from directly
+- With `REDIS_URL`, use a `maxmemory-policy` of `volatile-ttl` or `noeviction` (not `allkeys-*`): login failures, lockouts and reset codes live there next to captchas
 - A public demo needs `DEMO_MODE=true` and `DEMO_ACCOUNTS` on 0.1.3 or later; use `deploy/demo/` (see `docs/demo-site.md`)
 - Put the app behind TLS; keep `/swagger-ui` off public edges if unused
 - `/api/metrics` requires a bearer token with API permission (same roles as server monitor); scrape with an API token or stay on a private network

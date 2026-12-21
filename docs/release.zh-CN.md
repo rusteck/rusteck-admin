@@ -41,7 +41,7 @@ git push origin v0.1.0
 
 ```bash
 DEMO_MODE=true                 # 拦截改公开账号、系统设置、上传、API token、邮件 / AI 等写操作
-DEMO_ACCOUNTS=admin:<公开密码>,demo:123456   # 登录页展示，且这些账号不能被改密 / 删除
+DEMO_ACCOUNTS=admin:<公开密码>,demo:<demo 公开密码>   # 登录页展示，且这些账号不能被改密 / 删除
 JWT_SECRET=<长随机>
 DATABASE_URL=postgres://…
 SETUP_TOKEN=<仅运维可知，reset.sh 用它自动完成初始化>
