@@ -68,7 +68,9 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   })
   const json = await res.json().catch(() => null)
   if (!res.ok || json?.code !== 0) {
-    if (res.status === 401) useAuth.getState().logout()
+    // Only when the token sent is still the session's: a request that went out with a token the
+    // lock screen has since replaced (and revoked) must not end the new session.
+    if (res.status === 401 && useAuth.getState().token === token) useAuth.getState().logout()
     const fields = parseFields(json?.data)
     throw new ApiError(res.status, json?.msg ?? res.statusText, fields)
   }
