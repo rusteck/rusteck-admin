@@ -23,7 +23,7 @@ short version.
 ## What `DEMO_MODE` does
 
 - The login page lists `DEMO_ACCOUNTS` (`user:password,…`; Compose builds it from `DEMO_ADMIN_USER` /
-  `DEMO_ADMIN_PASSWORD` plus the seeded `demo:123456`).
+  `DEMO_ADMIN_PASSWORD` plus `demo:DEMO_USER_PASSWORD`).
 - Refused for everyone (403 "disabled on the public demo"), also when called through `/api/mcp`: system settings,
   uploads (media, chunked, avatar), API tokens, test mail, AI generation, bundle import, codegen writes and plugin
   import.
@@ -51,10 +51,12 @@ short version.
    for k in POSTGRES_PASSWORD JWT_SECRET SETUP_TOKEN; do sed -i "s/^$k=.*/$k=$(openssl rand -hex 32)/" .env; done
    ```
    Then set `DEMO_DOMAIN`, `CADDY_TLS` (your email), `RUSTECK_VERSION` (at least `0.1.3`, never `latest`) and
-   `DEMO_ADMIN_PASSWORD` (public; ≥ 8 characters, not `123456`, no `,` `$` quotes backslashes or spaces).
+   `DEMO_ADMIN_PASSWORD` and `DEMO_USER_PASSWORD` (both public; ≥ 8 characters, not `123456`, no `,` `$` quotes
+   backslashes or spaces). Compose sets `TRUSTED_PROXIES` to the private ranges Caddy talks from, so logs and login
+   limits see visitors' addresses.
 6. **First start**: `./reset.sh`. Since 0.1.1 every API answers 403 until setup is done; the script finishes setup
    inside the container with `SETUP_TOKEN` (renaming `admin` to `DEMO_ADMIN_USER` with `DEMO_ADMIN_PASSWORD`, keeping
-   `demo/123456`), signs in with both accounts, and only then starts Caddy.
+   `demo` with `DEMO_USER_PASSWORD`), signs in with both accounts, and only then starts Caddy.
 7. **Nightly reset**:
    ```bash
    sudo cp systemd/rusteck-demo-reset.* /etc/systemd/system/

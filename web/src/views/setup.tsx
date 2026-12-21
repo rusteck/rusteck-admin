@@ -43,13 +43,13 @@ export function SetupPage() {
   const { data: status, isLoading } = useSetupStatus()
   const [params] = useSearchParams()
   const [step, setStep] = useState(0)
-  const [form, setForm] = useState({ token: params.get('token') ?? '', site_name: 'rusteck', username: 'admin', nickname: 'Administrator', email: '', password: '', confirm: '', keep_demo: false })
+  const [form, setForm] = useState({ token: params.get('token') ?? '', site_name: 'rusteck', username: 'admin', nickname: 'Administrator', email: '', password: '', confirm: '', keep_demo: false, demo_password: '' })
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }))
 
   const finish = useMutation({
     mutationFn: async () => {
-      const { confirm: _, ...body } = form
-      await api.post('/setup', body)
+      const { confirm: _, demo_password, ...rest } = form
+      await api.post('/setup', { ...rest, demo_password: form.keep_demo ? demo_password : null })
       return api.post<{ token: string }>('/auth/login', { username: form.username, password: form.password })
     },
     onSuccess: ({ token }) => {
@@ -74,12 +74,12 @@ export function SetupPage() {
     1: form.site_name.trim() ? null : s.siteRequired,
     2: form.username.trim().length < 3
       ? s.usernameShort
-      : form.password.length < 8
+      : [...form.password].length < 8
         ? s.passwordShort
         : form.password !== form.confirm
           ? s.passwordMismatch
           : null,
-    3: null,
+    3: form.keep_demo && [...form.demo_password].length < 8 ? s.demoPasswordShort : null,
   }
   const last = step === STEPS.length - 1
   const next = () => {
@@ -202,6 +202,12 @@ export function SetupPage() {
                       <span className="text-xs text-muted-foreground">{s.keepDemoHint}</span>
                     </span>
                   </Label>
+                  {form.keep_demo && (
+                    <Field label={s.demoPassword} htmlFor="s-demo-pass">
+                      <Input id="s-demo-pass" type="password" autoComplete="new-password" minLength={8} value={form.demo_password} onChange={(e) => set('demo_password', e.target.value)} />
+                      <p className="text-xs text-muted-foreground">{s.demoPasswordHint}</p>
+                    </Field>
+                  )}
                   <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 rounded-md bg-muted/50 p-3 text-sm">
                     <dt className="text-muted-foreground">{s.siteName}</dt><dd>{form.site_name}</dd>
                     <dt className="text-muted-foreground">{t.auth.username}</dt><dd className="font-mono">{form.username}</dd>

@@ -184,7 +184,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
           </div>
           {!user && (
             <Field label={t.users.password} htmlFor="u-password">
-              <Input id="u-password" type="password" autoComplete="new-password" minLength={6} value={form.value.password} onChange={(e) => form.set('password', e.target.value)} required />
+              <Input id="u-password" type="password" autoComplete="new-password" minLength={8} value={form.value.password} onChange={(e) => form.set('password', e.target.value)} required />
             </Field>
           )}
           <div className="grid grid-cols-2 gap-4">
@@ -285,7 +285,7 @@ function PasswordDialog({ user, onClose }: { user: User; onClose: () => void }) 
         </DialogHeader>
         <form id="pwd-form" onSubmit={(e) => { e.preventDefault(); reset.mutate() }}>
           <Field label={t.users.newPassword} htmlFor="reset-pwd">
-            <Input id="reset-pwd" type="password" autoComplete="new-password" minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <Input id="reset-pwd" type="password" autoComplete="new-password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required />
           </Field>
         </form>
         <DialogFooter>

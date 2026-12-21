@@ -24,6 +24,7 @@ use crate::{
         tenant, user, user_role,
     },
     error::{ApiResult, AppError, ok, ok_empty},
+    middleware::CurrentUser,
     state::AppState,
 };
 
@@ -122,7 +123,8 @@ pub struct CreateTenantReq {
     pub admin_username: String,
     pub admin_password: String,
     /// Copy menus and APIs from this platform role; by default everything but running the
-    /// installation.
+    /// installation. Either way no more than the caller holds: a template beyond that is refused
+    /// (403) unless the caller is a platform admin.
     #[serde(default)]
     pub template_role_id: Option<i64>,
 }
@@ -137,8 +139,35 @@ fn check(req: &TenantReq) -> Result<(), AppError> {
     Ok(())
 }
 
-/// What a new tenant's admin role gets: a platform role's grants, or the default package.
-async fn package(state: &AppState, template: Option<i64>) -> Result<(Vec<i64>, Vec<i64>), AppError> {
+/// What a new tenant's admin role gets: a platform role's grants, or the default package; never
+/// more than the caller may grant (see [`crate::tenant::grantable`]).
+///
+/// A template holding anything beyond the caller is refused outright (403), like assigning such a
+/// role; the default package is cut down to what the caller holds. Platform admins are unlimited.
+async fn package(
+    state: &AppState,
+    current: &CurrentUser,
+    template: Option<i64>,
+) -> Result<(Vec<i64>, Vec<i64>), AppError> {
+    let (menus, apis) = template_or_default(state, template).await?;
+    let Some((own_menus, own_apis)) = crate::tenant::grantable(&state.db, current).await? else {
+        return Ok((menus, apis));
+    };
+    if template.is_some() {
+        if menus.iter().any(|m| !own_menus.contains(m)) || apis.iter().any(|a| !own_apis.contains(a)) {
+            return Err(AppError::Forbidden(
+                "the template role holds permissions you don't have: pick one within your own".into(),
+            ));
+        }
+        return Ok((menus, apis));
+    }
+    Ok((
+        menus.into_iter().filter(|m| own_menus.contains(m)).collect(),
+        apis.into_iter().filter(|a| own_apis.contains(a)).collect(),
+    ))
+}
+
+async fn template_or_default(state: &AppState, template: Option<i64>) -> Result<(Vec<i64>, Vec<i64>), AppError> {
     if let Some(id) = template {
         let r = role::Entity::find_by_id(id).one(&state.db).await?;
         if !r.is_some_and(|r| r.tenant_id == crate::tenant::PLATFORM) {
@@ -173,16 +202,21 @@ async fn package(state: &AppState, template: Option<i64>) -> Result<(Vec<i64>, V
 /// Create a tenant, with its admin role and first user
 #[utoipa::path(post, path = "/tenants", tag = "tenants", request_body = CreateTenantReq, security(("bearer" = [])),
     responses((status = 200, body = i64)))]
-async fn create_tenant(State(state): State<AppState>, Json(req): Json<CreateTenantReq>) -> ApiResult<i64> {
+async fn create_tenant(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Json(req): Json<CreateTenantReq>,
+) -> ApiResult<i64> {
     check(&req.tenant)?;
     let code = req.code.trim();
     if code.is_empty() || code.len() > 32 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(AppError::bad_request("code must be 1–32 letters, digits, - or _"));
     }
     let username = req.admin_username.trim();
-    if username.is_empty() || req.admin_password.len() < 6 {
-        return Err(AppError::bad_request("the admin needs a username and a password of at least 6 characters"));
+    if username.is_empty() {
+        return Err(AppError::bad_request("the admin needs a username"));
     }
+    crate::auth::validate_password(&req.admin_password).map_err(AppError::bad_request)?;
     if tenant::Entity::find().filter(tenant::Column::Code.eq(code)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("tenant {code} exists")));
     }
@@ -193,7 +227,7 @@ async fn create_tenant(State(state): State<AppState>, Json(req): Json<CreateTena
     if role::Entity::find().filter(role::Column::Code.eq(&role_code)).count(&state.db).await? > 0 {
         return Err(AppError::Conflict(format!("role code {role_code} already exists")));
     }
-    let (menus, apis) = package(&state, req.template_role_id).await?;
+    let (menus, apis) = package(&state, &current, req.template_role_id).await?;
     let now = Utc::now();
     let txn = state.db.begin().await?;
     let t = tenant::ActiveModel {
