@@ -74,6 +74,12 @@ pub struct SetupReq {
     pub token: String,
 }
 
+/// `/setup?token=…` with the token percent-encoded: Render's generated values are base64, and a
+/// raw `+` in a query string arrives as a space.
+pub fn setup_link(token: &str) -> String {
+    format!("/setup?token={}", url::form_urlencoded::byte_serialize(token.as_bytes()).collect::<String>())
+}
+
 /// Equal-length comparison that doesn't stop at the first difference.
 pub(crate) fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -157,4 +163,13 @@ async fn finish(State(state): State<AppState>, Json(req): Json<SetupReq>) -> Api
     state.mark_setup_complete();
     state.cache.invalidate();
     ok_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn setup_link_survives_base64() {
+        assert_eq!(super::setup_link("a+b/c="), "/setup?token=a%2Bb%2Fc%3D");
+        assert_eq!(super::setup_link("abc123"), "/setup?token=abc123");
+    }
 }
