@@ -1,4 +1,4 @@
-# One image: the Rust server serving the built web app.
+# One image: the Rust server, with the built web app compiled into its binary.
 # Defaults to SQLite in /data, so `docker run` needs nothing else.
 
 FROM node:24-slim AS web
@@ -19,6 +19,9 @@ COPY server/Cargo.toml server/Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
     && cargo build --release --locked \
     && rm -rf src
+# The release build embeds ../web/dist (server/src/web.rs): the binary is the whole app.
+COPY --from=web /web/dist /web/dist
+COPY server/build.rs ./
 COPY server/src ./src
 RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
@@ -29,11 +32,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd --system --uid 10001 --create-home rusteck \
     && mkdir /data && chown rusteck /data
 COPY --from=server /server/target/release/rusteck-server /usr/local/bin/rusteck-server
-COPY --from=web /web/dist /app/web
 USER rusteck
 ENV DATABASE_URL=sqlite:///data/rusteck.db?mode=rwc \
     SERVER_ADDR=0.0.0.0:8080 \
-    STATIC_DIR=/app/web \
     UPLOAD_DIR=/data/uploads \
     RUST_LOG=rusteck_server=info,tower_http=info
 VOLUME /data
