@@ -22,7 +22,9 @@ Checks (same as CI):
 
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# dependency audit (the Audit workflow): needs cargo-deny installed
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 ## How to extend the product

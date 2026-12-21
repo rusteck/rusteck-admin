@@ -217,7 +217,7 @@ rusteck-admin/
 ### 权限请求链路
 
 ```text
-请求 → require_auth → 操作日志(写) → require_permission → handler
+请求 → require_auth → 演示站拦截(仅 DEMO_MODE) → 操作日志(写) → require_permission → handler
 ```
 
 路由分三层：**公开** → **会话**（登录即可）→ **受保护**（需授予 API）。
@@ -261,7 +261,9 @@ rusteck-admin/
 ```bash
 # 提交前检查（与 CI 一致）
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# 依赖审计（Audit 工作流）：需先安装 cargo-deny
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 延迟冒烟：`./scripts/bench.sh`（需鉴权的接口如 `/api/metrics` 要设置 `BENCH_TOKEN` 才会压测；说明见 [docs/benchmark.md](docs/benchmark.md)）。
