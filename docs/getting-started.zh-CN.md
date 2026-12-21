@@ -142,6 +142,8 @@ export DATABASE_URL='postgres://…'
 
 部署完成后打开服务地址，初始化向导会要求填写令牌：在 Render 控制台该服务的 **Environment** 页复制 `SETUP_TOKEN`（日志里也会打印 `/setup?token=…`）。
 
+填写的令牌必须与 `SETUP_TOKEN` 的值完全一致（一串很长的随机字符，不是自己设的密码），否则会提示 *wrong setup token*。想改用自己的值：在 **Environment** 页修改 `SETUP_TOKEN` 后选 **Save and deploy**；只选 **Save only** 时，运行中的服务要等下次部署才会用新值。令牌在启动时读取、不落库，部署完成后新值即生效。
+
 免费套餐只适合试用：
 
 | 限制 | 影响 |

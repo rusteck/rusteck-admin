@@ -29,6 +29,8 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 - The search button showed `⌘K` on Windows and Linux too; it shows `Ctrl K` there
 - After the session expired (or any sign-out by a 401), signing in again went to the home page; it now returns to the page the user was on (`/login?redirect=…`, followed only for paths on the same site)
 - The accent colors in Interface settings were labelled with their internal keys (`blue`, `violet`) in both languages
+- The `/setup?token=…` link in the server log percent-encodes the token, so a Render-generated (base64) `SETUP_TOKEN` containing `+` or `/` works from the link; `SETUP_TOKEN` is trimmed, so a pasted trailing space or newline no longer makes every token wrong
+- Getting started (Render): the token must equal `SETUP_TOKEN` exactly, and a changed value needs **Save and deploy**
 
 ## [0.1.3] — 2026-12-20
 

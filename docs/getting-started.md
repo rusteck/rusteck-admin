@@ -50,6 +50,8 @@ The button reads [`render.yaml`](../render.yaml) and creates:
 
 When the deploy is live, open the service URL. The setup wizard asks for the setup token: copy `SETUP_TOKEN` from the service's **Environment** tab in the Render dashboard (the log also prints `/setup?token=…`).
 
+The token you type must be exactly the value of `SETUP_TOKEN` (a long random string, not a password you choose); anything else gets *wrong setup token*. To use your own value instead, edit `SETUP_TOKEN` on the **Environment** tab and pick **Save and deploy**: **Save only** does not reach the running service until its next deploy. The token is read at start and never stored, so the new value works as soon as the deploy is live.
+
 The free plan is for trying it out:
 
 | Limit | What it means |
