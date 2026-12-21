@@ -6,6 +6,7 @@
 mod ai;
 mod auth;
 mod bundle;
+mod chunked;
 mod common;
 mod demo;
 mod export_templates;
@@ -19,6 +20,9 @@ mod plugins;
 mod positions;
 mod privileges;
 mod queue;
+mod recover;
+mod switch_role;
+mod sysconfig;
 mod system;
 mod tenants;
 mod users;
