@@ -4,7 +4,7 @@
 JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **一个二进制** 同时提供 API + 前端 + Swagger。
 
 <p align="center">
-  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
+  <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4"><img alt="Release" src="https://img.shields.io/github/v/release/rusteck/rusteck-admin?include_prereleases&sort=semver" /></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum%20%2B%20SeaORM-dea584?logo=rust" />
   <img alt="React" src="https://img.shields.io/badge/React-19%20%2B%20shadcn%2Fui-61dafb?logo=react" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
@@ -13,7 +13,7 @@ JWT **RBAC**、动态菜单、插件、代码生成、多租户；发布时 **�
 
 <p align="center">
   <a href="README.md">English</a> | 简体中文
-  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.3">v0.1.3</a>
+  · <a href="https://github.com/rusteck/rusteck-admin/releases/tag/v0.1.4">v0.1.4</a>
   · <a href="docs/getting-started.zh-CN.md">使用步骤</a>
 </p>
 
