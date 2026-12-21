@@ -22,7 +22,9 @@ cd web && pnpm install && pnpm dev
 
 ```bash
 cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-cd web && pnpm lint && pnpm test && pnpm build
+cd web && pnpm lint && pnpm test && pnpm build && pnpm check:dist
+# 依赖审计（Audit 工作流）：需先安装 cargo-deny
+cd server && cargo deny check && cd ../web && pnpm audit --prod --audit-level high
 ```
 
 ## 怎么扩展功能

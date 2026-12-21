@@ -44,7 +44,7 @@ BENCH_USER=bench BENCH_PASSWORD="$(cat ~/.rusteck-bench-password)" ./scripts/ben
   `-H` argument, so it is visible in the local process list while they run.
 - Endpoints are configurable (space-separated): `BENCH_PUBLIC_PATHS` (default
   `/api/healthz /api/readyz`) and `BENCH_AUTH_PATHS` (default `/api/metrics`; set it empty to skip),
-  e.g. `BENCH_AUTH_PATHS="/api/metrics /api/users?page=1&size=20"`.
+  e.g. `BENCH_AUTH_PATHS="/api/metrics /api/users?page=1&page_size=20"`.
 - An API token with `rate_limit` set throttles the load (429s); use one without a limit.
 
 Optional load tools:

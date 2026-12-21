@@ -6,15 +6,26 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- CI: an Audit workflow (pushes, pull requests and weekly) runs `cargo deny check` against `server/deny.toml`, which covers RustSec advisories, a permissive-only license allow-list, crates.io-only sources and duplicate versions as warnings. It also runs `pnpm audit --prod --audit-level high`, which fails on high or critical advisories in shipped front-end dependencies; the full audit, dev tooling included, is printed without failing
+- Integration tests for chunked uploads (pieces out of order, repeated or missing, size limits, other users' uploads, path traversal in ids and names), configuration bundles, System Settings (every bound and what each setting does), positions (including tenants), "Forgot password?" (unknown addresses get the same answer, per-address rate limit) and role switching
+- `server/.env.example` lists the AI variables (`ANTHROPIC_*`, `OPENAI_*`, `AI_MODEL`, `AI_PROVIDER`), `DATABASE_URL_<ALIAS>`, `DATABASE_FILE` and `DEMO_ACCOUNTS`
+
 ### Changed
 
 - Server: role codes are unique per tenant instead of across the whole installation, so two tenants can each have a `finance` role; a clash names only the caller's own tenant. Migration `m20261225_000001_role_code_per_tenant` replaces the unique on `sys_roles.code` with one on `(tenant_id, code)` on Postgres, MySQL and SQLite (where the table is rebuilt), keeping every role and id. Only the platform's own `admin` role bypasses permission checks, now checked by tenant as well as code
 - Server: the auth and permission caches are dropped only by writes that change them, and only for what changed: a user's entry (`/users/{id}`, password changes, role switches), the holders of a role plus the permission index (`/roles/{id}…`), the permission index (`/apis`), a tenant's users (`/tenants/{id}`) or API tokens. Marking notifications read, uploading an avatar, editing menus or departments and other unrelated writes no longer empty every cache or broadcast an invalidation to other instances. Cache events over Redis now name what to drop; during a rolling upgrade an older instance ignores the new targeted events and catches up within the caches' one-minute lifetime
+- utoipa 5 → 6, utoipa-axum 0.2 → 0.3 and utoipa-swagger-ui 9 → 10. The OpenAPI document keeps the same paths and schemas; empty response descriptions are no longer emitted
 
 ### Fixed
 
 - Server: keyword searches (users, APIs, logs, dictionaries, files, forms, tenants, jobs, …) treated `%` and `_` as wildcards, so searching `%` listed everything and `a_b` matched `axb`. They now match literally, with `ESCAPE '!'` on all three databases; plugin removal's `/api/plugins/{name}/` route match is escaped the same way, and generated plugins search the same way
 - Server: a request that hit a database unique constraint (two requests racing past the same existence check) answered 500; it is now a 409 on Postgres (23505), MySQL (1062 and kin) and SQLite (2067/1555), without the database's message, which can name another tenant's values
+- Building the server pulled in zip 3.0.0 (through utoipa-swagger-ui 9), which has six RustSec advisories; it now uses zip 9. The unmaintained `paste` crate is gone too
+- Importing a configuration bundle that carries System Settings (`system.config`) saved them without applying them until the next restart and without telling other instances. It also accepted values the settings page refuses. Import now validates them and applies them at once
+- Creating or renaming a position with a code another tenant already uses answered 500; it now answers 409. Position codes are unique across the installation, like role codes
+- README, CONTRIBUTING and the docs: the CI check commands left out `pnpm check:dist`, the permission pipeline left out the demo guard, the configuration table had no `ANTHROPIC_BASE_URL`, the benchmark example used `size=` instead of `page_size=`, and the directory guides left out `render.yaml`
 
 ### Security
 
