@@ -26,3 +26,4 @@ mod sysconfig;
 mod system;
 mod tenants;
 mod users;
+mod web;

@@ -56,5 +56,6 @@ We aim to acknowledge within a few days and coordinate a fix before disclosure.
 - With `REDIS_URL`, use a `maxmemory-policy` of `volatile-ttl` or `noeviction` (not `allkeys-*`): login failures, lockouts and reset codes live there next to captchas
 - A public demo needs `DEMO_MODE=true` and `DEMO_ACCOUNTS` on 0.1.3 or later; use `deploy/demo/` (see `docs/demo-site.md`)
 - Put the app behind TLS; keep `/swagger-ui` off public edges if unused
+- Keep the security headers the server sends on pages (CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`; see `server/src/web.rs`) when a proxy sits in front. The sign-in token is in `localStorage`, so the CSP is what keeps an XSS from reading it
 - `/api/metrics` requires a bearer token with API permission (same roles as server monitor); scrape with an API token or stay on a private network
 - Rotate SMTP and object-storage credentials; enable captcha / lockout defaults
