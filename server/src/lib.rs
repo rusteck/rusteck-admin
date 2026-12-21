@@ -59,7 +59,6 @@ pub struct Settings {
     pub plugins: Vec<Arc<dyn plugins::Plugin>>,
     /// Repository root the code generator writes into; `None` keeps it read-only (preview only).
     pub codegen_root: Option<std::path::PathBuf>,
-    /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
     /// Outgoing mail; `None` turns off what needs it (password reset).
     pub mailer: Option<Arc<mail::Mailer>>,
     /// A public demo: the login page shows the demo accounts, and writes that would lock other
@@ -67,6 +66,7 @@ pub struct Settings {
     pub demo: bool,
     /// Accounts published on a demo's login page (`DEMO_ACCOUNTS`); they can't be changed there.
     pub demo_accounts: Vec<state::DemoAccount>,
+    /// Required by the first-run wizard. `None` lets whoever opens the site first finish setup.
     pub setup_token: Option<String>,
     /// Redis for state shared between instances (`REDIS_URL`); `None` keeps it in memory.
     pub redis_url: Option<String>,
