@@ -211,7 +211,7 @@ async fn uploads_belong_to_their_uploader() {
 
     // Someone else's upload looks like no upload at all, even to another administrator.
     let admin_role = role_id(app, &admin, "admin").await;
-    let other = json!({"username": "admin2", "password": "123456", "nickname": "Other", "role_ids": [admin_role]});
+    let other = json!({"username": "admin2", "password": "12345678", "nickname": "Other", "role_ids": [admin_role]});
     let (status, body) = call(app, Method::POST, "/api/users", Some(&admin), Some(other)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let other = login(app, "admin2").await;
