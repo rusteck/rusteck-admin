@@ -61,7 +61,9 @@ async fn list_params(State(state): State<AppState>, Query(q): Query<PageQuery>) 
     let (page, page_size) = q.bounds();
     let mut query = param::Entity::find().order_by_asc(param::Column::Key);
     if let Some(kw) = q.keyword() {
-        query = query.filter(Condition::any().add(param::Column::Key.like(&kw)).add(param::Column::Name.like(&kw)));
+        query = query.filter(
+            Condition::any().add(param::Column::Key.like(kw.clone())).add(param::Column::Name.like(kw.clone())),
+        );
     }
     let paginator = query.paginate(&state.db, page_size);
     let total = paginator.num_items().await?;

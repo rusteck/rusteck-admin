@@ -88,8 +88,11 @@ async fn filtered(
         query = query.filter(login_log::Column::UserId.is_in(visible));
     }
     if let Some(kw) = pq.keyword() {
-        query = query
-            .filter(Condition::any().add(login_log::Column::Username.like(&kw)).add(login_log::Column::Ip.like(&kw)));
+        query = query.filter(
+            Condition::any()
+                .add(login_log::Column::Username.like(kw.clone()))
+                .add(login_log::Column::Ip.like(kw.clone())),
+        );
     }
     match q.result.as_deref() {
         Some("success") => query = query.filter(login_log::Column::Success.eq(true)),

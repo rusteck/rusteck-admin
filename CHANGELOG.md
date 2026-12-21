@@ -13,6 +13,7 @@ and this project aims to adhere to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Server: keyword searches (users, APIs, logs, dictionaries, files, forms, tenants, jobs, …) treated `%` and `_` as wildcards, so searching `%` listed everything and `a_b` matched `axb`. They now match literally, with `ESCAPE '!'` on all three databases; plugin removal's `/api/plugins/{name}/` route match is escaped the same way, and generated plugins search the same way
 - Server: a request that hit a database unique constraint (two requests racing past the same existence check) answered 500; it is now a 409 on Postgres (23505), MySQL (1062 and kin) and SQLite (2067/1555), without the database's message, which can name another tenant's values
 
 ## [0.1.4] — 2026-12-21

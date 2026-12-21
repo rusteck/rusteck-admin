@@ -73,7 +73,9 @@ async fn list_tenants(State(state): State<AppState>, Query(q): Query<PageQuery>)
     let (page, page_size) = q.bounds();
     let mut query = tenant::Entity::find().order_by_asc(tenant::Column::Id);
     if let Some(k) = q.keyword() {
-        query = query.filter(Condition::any().add(tenant::Column::Name.like(&k)).add(tenant::Column::Code.like(&k)));
+        query = query.filter(
+            Condition::any().add(tenant::Column::Name.like(k.clone())).add(tenant::Column::Code.like(k.clone())),
+        );
     }
     let paginator = query.paginate(&state.db, page_size);
     let total = paginator.num_items().await?;

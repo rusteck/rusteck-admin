@@ -323,8 +323,10 @@ async fn forget(state: &AppState, name: &str, drop_table: Option<&str>) -> Resul
         role_menu::Entity::delete_many().filter(role_menu::Column::MenuId.is_in(ids.clone())).exec(&txn).await?;
         menu::Entity::delete_many().filter(menu::Column::Id.is_in(ids)).exec(&txn).await?;
     }
-    let apis =
-        api::Entity::find().filter(api::Column::Path.starts_with(format!("/api/plugins/{name}/"))).all(&txn).await?;
+    let apis = api::Entity::find()
+        .filter(api::Column::Path.like(super::like_prefix(&format!("/api/plugins/{name}/"))))
+        .all(&txn)
+        .await?;
     let ids: Vec<i64> = apis.iter().map(|a| a.id).collect();
     role_api::Entity::delete_many().filter(role_api::Column::ApiId.is_in(ids.clone())).exec(&txn).await?;
     api::Entity::delete_many().filter(api::Column::Id.is_in(ids)).exec(&txn).await?;
