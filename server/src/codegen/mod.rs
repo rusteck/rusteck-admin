@@ -11,6 +11,27 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+/// A development machine: a debug build with `RUSTECK_DEV=1` (or `true`). Anything else (a release
+/// build, or no `RUSTECK_DEV`) counts as a deployment.
+pub fn is_dev() -> bool {
+    cfg!(debug_assertions) && std::env::var("RUSTECK_DEV").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
+}
+
+/// The warning to show when the generator may write source files outside development: anyone with
+/// the code-generator permission can then put code into the checkout at `root`, which the next
+/// build runs. `None` when it can't write or this is a development machine.
+pub fn write_warning(root: Option<&Path>) -> Option<String> {
+    let root = root?;
+    (!is_dev()).then(|| {
+        format!(
+            "CODEGEN_ROOT is set ({}) outside development: the code generator can write source files \
+             there. Unset it on deployed servers (or set RUSTECK_DEV=1 on a debug build to mark a \
+             development machine).",
+            root.display()
+        )
+    })
+}
+
 pub use render::{
     EXTRA_DIR, EXTRA_PLACEHOLDERS, EXTRA_ROOTS, Extra, OVERRIDE_DIR, TEMPLATE_NAMES, Templates, builtin, placeholders,
     render, render_with,

@@ -187,8 +187,8 @@ pub async fn create(state: &AppState, current: &CurrentUser, req: CreateUserReq)
     if username.is_empty() {
         fields.push(FieldError { field: "username".into(), message: "username is required".into() });
     }
-    if req.password.len() < 6 {
-        fields.push(FieldError { field: "password".into(), message: "password must be at least 6 characters".into() });
+    if let Err(message) = crate::auth::validate_password(&req.password) {
+        fields.push(FieldError { field: "password".into(), message });
     }
     if !fields.is_empty() {
         return Err(AppError::validation(fields));
@@ -291,9 +291,7 @@ pub async fn reset_password(
     id: i64,
     password: &str,
 ) -> Result<user::Model, AppError> {
-    if password.len() < 6 {
-        return Err(AppError::bad_request("password must be at least 6 characters"));
-    }
+    crate::auth::validate_password(password).map_err(AppError::bad_request)?;
     let u = query::ensure_user(&state.db, current, id).await?;
     scope::tenant::ensure_not_admin_account(&state.db, current, &[id]).await?;
     let mut am = u.into_active_model();
@@ -387,8 +385,8 @@ pub async fn import(state: &AppState, current: &CurrentUser, bytes: &[u8]) -> Re
             continue;
         }
         let password = get("password");
-        if password.chars().count() < 6 {
-            result.errors.push(fail(format!("{username}: password must be at least 6 characters")));
+        if let Err(message) = crate::auth::validate_password(&password) {
+            result.errors.push(fail(format!("{username}: {message}")));
             continue;
         }
         let mut role_ids = Vec::new();

@@ -9,7 +9,7 @@ use crate::common::*;
 async fn tenants_are_kept_apart() {
     let app = app().await;
     let admin = login(&app, "admin").await;
-    let body = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "123456", "max_users": 2});
+    let body = json!({"code": "acme", "name": "Acme", "admin_username": "acme_admin", "admin_password": "12345678", "max_users": 2});
     let (code, res) = call(&app, Method::POST, "/api/tenants", Some(&admin), Some(body)).await;
     assert_eq!(code, StatusCode::OK, "{res}");
     let tenant = res["data"].as_i64().unwrap();
@@ -33,12 +33,12 @@ async fn tenants_are_kept_apart() {
     let demo_role = platform_roles["data"].as_array().unwrap().iter().find(|r| r["code"] != "admin").unwrap()["id"]
         .as_i64()
         .unwrap();
-    let bob = json!({"username": "acme_bob", "password": "123456", "nickname": "Bob", "role_ids": [demo_role]});
+    let bob = json!({"username": "acme_bob", "password": "12345678", "nickname": "Bob", "role_ids": [demo_role]});
     assert_eq!(call(&app, Method::POST, "/api/users", Some(&acme), Some(bob)).await.0, StatusCode::BAD_REQUEST);
-    let bob = json!({"username": "acme_bob", "password": "123456", "nickname": "Bob", "role_ids": [acme_role]});
+    let bob = json!({"username": "acme_bob", "password": "12345678", "nickname": "Bob", "role_ids": [acme_role]});
     let (code, res) = call(&app, Method::POST, "/api/users", Some(&acme), Some(bob)).await;
     assert_eq!(code, StatusCode::OK, "{res}");
-    let carol = json!({"username": "acme_carol", "password": "123456", "nickname": "Carol"});
+    let carol = json!({"username": "acme_carol", "password": "12345678", "nickname": "Carol"});
     assert_eq!(
         call(&app, Method::POST, "/api/users", Some(&acme), Some(carol)).await.0,
         StatusCode::BAD_REQUEST,
@@ -95,9 +95,14 @@ async fn tenants_are_kept_apart() {
         StatusCode::OK
     );
     assert_eq!(call(&app, Method::GET, "/api/users", Some(&acme), None).await.0, StatusCode::FORBIDDEN);
-    let (code, _) =
-        call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username": "acme_bob", "password": "123456"})))
-            .await;
+    let (code, _) = call(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({"username": "acme_bob", "password": "12345678"})),
+    )
+    .await;
     assert_eq!(code, StatusCode::FORBIDDEN);
     assert_eq!(
         call(&app, Method::DELETE, &format!("/api/tenants/{tenant}"), Some(&admin), None).await.0,
@@ -140,7 +145,7 @@ async fn tenants_are_kept_apart() {
             Method::POST,
             "/api/auth/login",
             None,
-            Some(json!({"username": "acme_admin", "password": "123456"}))
+            Some(json!({"username": "acme_admin", "password": "12345678"}))
         )
         .await
         .0,

@@ -82,9 +82,13 @@ pub async fn call(
     (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+/// Password for users the tests create (the seeded `admin` and `demo` keep `123456`).
+pub const USER_PASSWORD: &str = "12345678";
+
 pub async fn login(app: &Router, username: &str) -> String {
+    let password = if matches!(username, "admin" | "demo") { "123456" } else { USER_PASSWORD };
     let (status, body) =
-        call(app, Method::POST, "/api/auth/login", None, Some(json!({"username": username, "password": "123456"})))
+        call(app, Method::POST, "/api/auth/login", None, Some(json!({"username": username, "password": password})))
             .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     body["data"]["token"].as_str().unwrap().to_string()

@@ -32,14 +32,14 @@ async fn dashboard_activity_counts_today() {
     let app = app().await;
     let admin = login(&app, "admin").await;
     // One failed write (duplicate username) and one successful write, both logged today.
-    call(&app, Method::POST, "/api/users", Some(&admin), Some(json!({"username": "admin", "password": "123456"})))
+    call(&app, Method::POST, "/api/users", Some(&admin), Some(json!({"username": "admin", "password": "12345678"})))
         .await;
     call(
         &app,
         Method::POST,
         "/api/users",
         Some(&admin),
-        Some(json!({"username": "zed", "password": "123456", "nickname": ""})),
+        Some(json!({"username": "zed", "password": "12345678", "nickname": ""})),
     )
     .await;
     // Operation logs are async; MySQL CI can lag behind a single 300ms wait.

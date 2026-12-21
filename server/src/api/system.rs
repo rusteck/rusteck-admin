@@ -86,6 +86,8 @@ pub struct ServerInfo {
     pub memory: MemoryInfo,
     pub disks: Vec<DiskInfo>,
     pub process: ProcessInfo,
+    /// Configuration an operator should fix (e.g. `CODEGEN_ROOT` on a deployed server).
+    pub warnings: Vec<String>,
 }
 
 /// Server status: host, CPU, memory, disks and this process
@@ -93,10 +95,13 @@ pub struct ServerInfo {
     responses((status = 200, body = ServerInfo)))]
 async fn server_info(State(state): State<AppState>) -> ApiResult<ServerInfo> {
     let database = format!("{:?}", state.db.get_database_backend());
+    let warnings: Vec<String> =
+        crate::codegen::write_warning(state.codegen_root.as_deref().map(|r| r.as_path())).into_iter().collect();
     // CPU usage is a difference between two samples, so this sleeps briefly: keep it off the async workers.
-    let info = tokio::task::spawn_blocking(move || collect(database))
+    let mut info = tokio::task::spawn_blocking(move || collect(database))
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!(e)))??;
+    info.warnings = warnings;
     ok(info)
 }
 
@@ -161,5 +166,6 @@ fn collect(database: String) -> anyhow::Result<ServerInfo> {
             uptime_secs: STARTED.elapsed().as_secs(),
             database,
         },
+        warnings: Vec::new(),
     })
 }
