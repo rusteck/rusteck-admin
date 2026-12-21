@@ -41,6 +41,7 @@ pub async fn test_db() -> sea_orm::DatabaseConnection {
     admin.max_connections(1).connect_timeout(std::time::Duration::from_secs(10));
     let server = Database::connect(admin).await.unwrap();
     server.execute_unprepared(&format!("CREATE DATABASE {name}")).await.unwrap();
+    reap_finished_tests(&server).await;
     server.close().await.unwrap();
     drop(_guard);
     let (base, _) = url.rsplit_once('/').unwrap();
@@ -48,6 +49,35 @@ pub async fn test_db() -> sea_orm::DatabaseConnection {
     let mut opts = ConnectOptions::new(format!("{base}/{name}"));
     opts.max_connections(2).connect_timeout(std::time::Duration::from_secs(10));
     Database::connect(opts).await.unwrap()
+}
+
+/// A finished test's app is never dropped (its state holds the router, which holds the state), so
+/// its pooled connections stay open until the test binary exits. Postgres allows 100 connections,
+/// fewer than there are tests, so connections to test databases idle for 30 seconds are
+/// closed here. A test still running just reconnects: the pool checks a connection before use.
+async fn reap_finished_tests(server: &sea_orm::DatabaseConnection) {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    let idle = match server.get_database_backend() {
+        DbBackend::Postgres => {
+            "SELECT pg_terminate_backend(pid)::text AS id FROM pg_stat_activity \
+             WHERE datname LIKE 'rusteck\\_t\\_%' AND state = 'idle' AND state_change < now() - interval '30 seconds'"
+        }
+        DbBackend::MySql => {
+            "SELECT CAST(id AS CHAR) AS id FROM information_schema.processlist \
+             WHERE db LIKE 'rusteck\\_t\\_%' AND command = 'Sleep' AND time > 30"
+        }
+        _ => return,
+    };
+    let Ok(rows) = server.query_all_raw(Statement::from_string(server.get_database_backend(), idle)).await else {
+        return;
+    };
+    if server.get_database_backend() == DbBackend::MySql {
+        for row in rows {
+            if let Ok(id) = row.try_get::<String>("", "id") {
+                let _ = server.execute_unprepared(&format!("KILL {}", id.parse::<u64>().unwrap_or(0))).await;
+            }
+        }
+    }
 }
 
 /// Operation logs are written in the background, after the response.
